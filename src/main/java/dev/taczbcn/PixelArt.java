@@ -8,14 +8,26 @@ import com.google.gson.JsonObject;
 final class PixelArt {
     record Counts(long small, long faces) {
         boolean protectedMap() {
-            return faces > 0 && small * 5 > faces * 4;
+            return protectedMap(80);
+        }
+        boolean protectedMap(int percent) {
+            return faces > 0 && small * 100 > faces * percent;
         }
     }
 
     private long small, faces;
+    private final int facePixels;
+
+    private PixelArt(int facePixels) {
+        this.facePixels = facePixels;
+    }
 
     static Counts count(JsonObject root, int width, int height) {
-        var counter = new PixelArt();
+        return count(root, width, height, 96);
+    }
+
+    static Counts count(JsonObject root, int width, int height, int facePixels) {
+        var counter = new PixelArt(facePixels);
         if (root.has("minecraft:geometry")) {
             for (var g : root.getAsJsonArray("minecraft:geometry")) {
                 var geometry = g.getAsJsonObject();
@@ -101,7 +113,7 @@ final class PixelArt {
 
     private void face(double area) {
         if (!Double.isFinite(area)) throw new IllegalArgumentException("Invalid UV area");
-        if (Math.abs(area) < 96) small++;
+        if (Math.abs(area) < facePixels) small++;
         faces++;
     }
 }

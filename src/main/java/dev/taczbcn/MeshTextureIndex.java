@@ -24,7 +24,7 @@ final class MeshTextureIndex {
     private static final Set<String> FOLDERS = Set.of("guns", "attachments", "attachment_variants",
             "slot_adapters", "ammo", "blocks");
     private static final FileToIdConverter MODELS = FileToIdConverter.json("geo_models");
-    private record Key(ResourceLocation texture, int width, int height) {}
+    private record Key(ResourceLocation texture, int width, int height, int percent, int facePixels) {}
     private record Index(Set<ResourceLocation> additional, Map<ResourceLocation, Set<ResourceLocation>> models,
                          ResourceManager resources, Map<Key, Boolean> results) {}
     private static volatile Index current = new Index(Set.of(), Map.of(), null, new ConcurrentHashMap<>());
@@ -36,20 +36,25 @@ final class MeshTextureIndex {
     }
 
     static boolean pixelArt(ResourceLocation id, int width, int height) {
+        return pixelArt(id, width, height, TaczBcn.PIXEL_PERCENT.get(), TaczBcn.FACE_PIXELS.get());
+    }
+
+    static boolean pixelArt(ResourceLocation id, int width, int height, int percent, int facePixels) {
+        if (percent == 100) return false;
         Index index = current;
         Set<ResourceLocation> models = index.models.get(id);
         if (models == null) return false;
-        return index.results.computeIfAbsent(new Key(id, width, height), unused -> {
+        return index.results.computeIfAbsent(new Key(id, width, height, percent, facePixels), unused -> {
             for (var model : models) {
                 var resource = index.resources.getResource(MODELS.idToFile(model));
                 if (resource.isEmpty()) continue;
                 try (Reader reader = resource.get().openAsReader()) {
-                    var stats = PixelArt.count(JsonParser.parseReader(reader).getAsJsonObject(), width, height);
+                    var stats = PixelArt.count(JsonParser.parseReader(reader).getAsJsonObject(), width, height, facePixels);
                     if (TaczBcn.LOG_TEXTURES.get()) {
-                        LOGGER.info("TaCZ BCn {} UV area below 96 pixels: {}/{} faces, pixel art={}",
-                                id, stats.small(), stats.faces(), stats.protectedMap());
+                        LOGGER.info("TaCZ BCn {} UV area below {} pixels: {}/{} faces, pixel art={}",
+                                id, facePixels, stats.small(), stats.faces(), stats.protectedMap(percent));
                     }
-                    if (stats.protectedMap()) return true;
+                    if (stats.protectedMap(percent)) return true;
                 } catch (IOException | RuntimeException ex) {
                     LOGGER.debug("Ignoring unreadable UV data for {}", model, ex);
                 }

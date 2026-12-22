@@ -25,7 +25,7 @@ import static org.lwjgl.stb.STBImage.*;
 
 /** Optional real-driver verification. No Minecraft instance or world is opened. */
 public final class TextureGpuCheck {
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws Exception {
         assertTrue("GLFW initialization failed", glfwInit());
         try {
             glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
@@ -45,6 +45,8 @@ public final class TextureGpuCheck {
             checkShaderInputs(texture);
             checkCompressionPolicy();
             if (BcnUpload.supportsBc7()) checkBc7ShaderInput(texture);
+            OffscreenEncoderCheck.run();
+            StagedUploadCheck.run();
             checkPack(Path.of(args[0]));
             glDeleteTextures(texture);
         } finally {

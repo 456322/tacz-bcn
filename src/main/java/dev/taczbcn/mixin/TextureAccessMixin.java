@@ -1,6 +1,7 @@
 package dev.taczbcn.mixin;
 
 import dev.taczbcn.TextureStreaming;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.SimpleTexture;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,6 +19,9 @@ abstract class TextureAccessMixin {
 
     @Inject(method = "releaseId", at = @At("HEAD"))
     private void taczbcn$forget(CallbackInfo ci) {
-        if ((Object) this instanceof SimpleTexture texture) TextureStreaming.forget(texture);
+        if ((Object) this instanceof SimpleTexture texture) {
+            if (RenderSystem.isOnRenderThread()) TextureStreaming.forget(texture);
+            else RenderSystem.recordRenderCall(() -> TextureStreaming.forget(texture));
+        }
     }
 }

@@ -33,7 +33,7 @@ public final class TextureCompression {
                 || (!hud && !model && !TexturePolicy.streamOnly(path)) || !PackTextures.isGunPack(id)) return false;
         int w = image.getWidth(), h = image.getHeight();
         long bytes = 4L * w * h;
-        if ((model || (hud && TaczBcn.COMPRESS_HUD.get())) && image.format() == NativeImage.Format.RGBA
+        if (!AsyncTextures.vanillaFallback() && (model || (hud && TaczBcn.COMPRESS_HUD.get())) && image.format() == NativeImage.Format.RGBA
                 && TexturePolicy.compressible(w, h, TaczBcn.MIN_PIXELS.get()) && bytes <= Integer.MAX_VALUE
                 && !MeshTextureIndex.pixelArt(id, w, h)) {
             try {
@@ -45,7 +45,7 @@ public final class TextureCompression {
             }
         }
         // Vanilla SimpleTexture allocates an RGBA8 level even for an RGB source.
-        TextureStreaming.uploaded(texture, id, w, h, 0, bytes, blur, clamp);
+        TextureStreaming.uploaded(texture, id, bytes);
         return false;
     }
 
@@ -77,7 +77,7 @@ public final class TextureCompression {
 
     private static boolean accepted(AbstractTexture texture, ResourceLocation id, int w, int h, boolean blur,
                                     boolean clamp, String name, int format, int bytes) {
-        TextureStreaming.uploaded(texture, id, w, h, format, bytes, blur, clamp);
+        TextureStreaming.uploaded(texture, id, bytes);
         if (!loggedFirstUpload || TaczBcn.LOG_TEXTURES.get()) {
             LOGGER.info("TaCZ BCn uploaded {} ({}x{}, {}), RGBA8 {} bytes -> {} bytes", id, w, h, name, w * h * 4, bytes);
             loggedFirstUpload = true;

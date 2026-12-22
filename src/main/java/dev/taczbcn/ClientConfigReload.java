@@ -27,11 +27,13 @@ public final class ClientConfigReload {
     @SubscribeEvent
     public static void onRegister(RegisterClientReloadListenersEvent event) {
         // Filesystem notifications can be missed. Finish reading before TextureManager's apply phase.
-        event.registerReloadListener((barrier, resources, prepareProfiler, applyProfiler, worker, main) ->
-                CompletableFuture.runAsync(() -> {
+        event.registerReloadListener((barrier, resources, prepareProfiler, applyProfiler, worker, main) -> {
+            AsyncTextures.beginReload();
+            return CompletableFuture.runAsync(() -> {
                     refresh();
                     PackTextures.reload(resources);
-                }, worker).thenCompose(barrier::wait));
+                }, worker).thenCompose(barrier::wait);
+        });
     }
 
     private static void refresh() {

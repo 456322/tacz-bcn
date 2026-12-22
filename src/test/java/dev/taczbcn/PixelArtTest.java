@@ -20,6 +20,9 @@ public class PixelArtTest {
         assertFalse(new PixelArt.Counts(8, 10).protectedMap());
         assertTrue(new PixelArt.Counts(81, 100).protectedMap());
         assertTrue(new PixelArt.Counts(1458, 1569).protectedMap());
+        assertFalse(new PixelArt.Counts(1458, 1569).protectedMap(93));
+        assertTrue(new PixelArt.Counts(1458, 1569).protectedMap(92));
+        assertFalse(new PixelArt.Counts(1, 1).protectedMap(100));
         assertEquals(new PixelArt.Counts(1, 2), count("""
                 {"cubes":[{"uv":{"north":{"uv_size":[-5,19]},"up":{"uv_size":[8,-12]}}}]}
                 """, 128, 128));

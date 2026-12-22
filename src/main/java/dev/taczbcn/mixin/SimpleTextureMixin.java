@@ -2,6 +2,8 @@ package dev.taczbcn.mixin;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.taczbcn.TextureCompression;
+import dev.taczbcn.AsyncTextures;
+import net.minecraft.server.packs.resources.ResourceManager;
 import dev.taczbcn.PbrResidency;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.SimpleTexture;
@@ -22,7 +24,12 @@ abstract class SimpleTextureMixin extends AbstractTexture implements PbrResidenc
         return location;
     }
 
-    // doLoad runs on the render thread, including uploads queued during a resource reload.
+    // Take ownership before vanilla decodes the PNG. Keep doLoad for small images and compatibility mode.
+    @Inject(method = "load", at = @At("HEAD"), cancellable = true)
+    private void taczbcn$load(ResourceManager resources, CallbackInfo ci) {
+        if (AsyncTextures.request(this, location, resources)) ci.cancel();
+    }
+
     @Inject(method = "doLoad", at = @At("HEAD"), cancellable = true)
     private void taczbcn$upload(NativeImage image, boolean blur, boolean clamp, CallbackInfo ci) {
         if (TextureCompression.tryUpload(this, location, image, blur, clamp)) {

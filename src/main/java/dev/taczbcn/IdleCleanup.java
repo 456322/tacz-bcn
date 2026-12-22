@@ -3,6 +3,7 @@ package dev.taczbcn;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.GameShuttingDownEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -15,8 +16,14 @@ public final class IdleCleanup {
     private IdleCleanup() {}
 
     @SubscribeEvent
+    public static void shutdown(GameShuttingDownEvent event) {
+        AsyncTextures.shutdown();
+    }
+
+    @SubscribeEvent
     public static void afterFrame(TickEvent.RenderTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !RenderSystem.isOnRenderThread()) return;
+        AsyncTextures.pump();
         long now = System.nanoTime();
         if (!TaczBcn.CONFIG.isLoaded() || !TaczBcn.ENABLED.get()) return;
         long timeout = TimeUnit.SECONDS.toNanos(TaczBcn.TEXTURE_IDLE.get());
