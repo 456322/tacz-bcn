@@ -1,0 +1,75 @@
+# TaCZ BCn
+
+[下载 0.5.0](https://github.com/456322/tacz-bcn/releases/latest) · Minecraft 1.20.1 · Forge 47.x · 仅客户端
+
+装上大枪包后，还没拿出枪，显存就多占了 1 GiB。我们在 Halo 枪包里找到了一个原因。TaCZ 单独加载工作台等方块的贴图，Minecraft 又把它们拼进了方块图集。光是这张图集，连同缩小后的各级贴图就有 1,364 MiB。
+
+TaCZ BCn 让这些独立贴图不再重复进入图集。在同一套客户端上，方块图集缩到了 5.33 MiB。拿枪时用到的贴图也有独立的显存预算。换过一圈枪之后，用不到的贴图会陆续释放。枪包里的 PNG 和模型文件保持原样。
+
+## 安装
+
+把 `tacz-bcn-forge-1.20.1-0.5.0.jar` 放进装有 TaCZ 的客户端 `mods` 目录。升级时移出旧版，只保留一份，重启游戏即可。服务器无需安装。
+
+| 实测组合 | 说明 |
+| --- | --- |
+| [TaCZ 1.1.8-hotfix2](https://modrinth.com/mod/timeless-and-classics-zero/version/AzCBJlex) | 如需 Mesh Loader，搭配 [0.1.8](https://modrinth.com/mod/tacz-mesh-loader/version/PGQI9VTN) |
+| [TaCZ 1.2.0-hotfix2](https://modrinth.com/mod/timeless-and-classics-zero/version/AZ6eoM0j) | 如需 Mesh Loader，搭配 [0.3.0](https://modrinth.com/mod/tacz-mesh-loader/version/qUJpc38c) |
+| [Accelerated Rendering 1.0.18-alpha](https://www.curseforge.com/minecraft/mc-mods/accelerated-rendering/files/10462363) | 检查 BC7 压缩前后的透明像素，避免加速渲染误判可见面 |
+| Oculus 1.8.0、Embeddium 0.3.31 | 用 Complementary Unbound r5.8.1 的 labPBR 模式验证，法线和高光保留原图 |
+
+快速渲染、Mesh Loader 和光影都可选。OptiFine 尚未测试。
+
+## 哪些图会被压缩
+
+- **最长边不到 1024 像素**的贴图保留原色。像 AK 的 256 × 256 底图，木护板和金属机匣的颜色就不会因分块压缩混在一起。
+- **最长边达到 1024 像素**时，先看模型的每个面在实际贴图上占多少像素。超过 80% 的面各自占用不到 96 个像素，就保留整张底图。Glock 17 的底图虽然有 1024 × 1024 像素，1,569 个面里有 1,458 个小面，占 92.9%。这张图会保留原色。
+- 其余符合条件的模型底图和枪械 HUD 优先用 BC7。驱动不支持或压缩结果不满足快速渲染的透明度要求时，依图片类型回退到 BC1、BC3 或原图。法线、高光和自发光贴图不做有损压缩。
+
+无论是否压缩，受管贴图都按需加载。默认预算为 **512 MiB**，包括独立模型贴图、枪械 HUD 等，以及能识别的 Oculus 配套材质。超出预算时先释放最近没用过的贴图。即使没超预算，闲置 **5 分钟**也会释放。正在绘制的贴图可以暂时超过预算。方块图集、瞄具缓冲、光影场景和其他模组的显存另计。
+
+## 实测
+
+使用 RTX 4070 Laptop、Forge 47.4.32 和 TaCZ 1.2.0-hotfix2。下面各行的统计范围不同，部分样本互相包含，不能相加。
+
+| 样本 | 原始 | 开启优化 |
+| --- | ---: | ---: |
+| 默认枪包，205 张模型底图和 65 张 HUD | 114.49 MiB | 105.85 MiB |
+| 其中的 M95 HUD，1547 × 516 | 3.05 MiB | 0.76 MiB |
+| Halo v1.7.0 的 VK78 底图，4096 × 4096 | 64 MiB | 16 MiB |
+| 安装 Halo 后的方块图集，含 5 级 mipmap | 1,364 MiB | 5.33 MiB |
+
+默认枪包里的小贴图多，270 张样本里有 265 张保留原图。表中按逐张加载的 OpenGL 贴图数据计算，尚未扣除闲置回收。实际进程的显存变化还取决于你用过哪些枪、光影设置和驱动分配。[查看测量方法和验证记录](docs/verification.md)
+
+## 调整设置
+
+配置文件在 `config/taczbcn-client.toml`。改完按 F3+T 重载资源。更改图集选项后建议重启客户端。
+
+| 设置 | 默认值 | 作用 |
+| --- | ---: | --- |
+| `enabled` | `true` | 总开关 |
+| `textureBudgetMiB` | `512` | 独立贴图预算。设为 0 关闭超预算回收 |
+| `textureIdleSeconds` | `300` | 贴图及配套光影材质的闲置秒数。设为 0 关闭超时回收 |
+| `preferBC7` | `true` | 优先使用 BC7。首次加载大图时有明显停顿可试着关闭 |
+| `compressHud` | `true` | 允许压缩大尺寸 HUD。小字出现色块时可关闭 |
+| `minPixels` | `16384` | 额外的宽 × 高下限。调低它不会让短于 1K 的图参与压缩 |
+| `trimBlockAtlas` | `true` | 跳过自动收集的重复贴图。其他模组动态读取方块图集出现缺图时可关闭 |
+| `scopeIdleSeconds` | `15` | 瞄具缓冲单独计时。设为 0 关闭这项回收 |
+| `logTextures` | `false` | 在 `logs/latest.log` 记录压缩、像素风判断、回收和恢复 |
+
+从旧版升级时，`textureIdleSeconds` 取代 `pbrIdleSeconds`，默认按 300 秒计时。开启详细日志后，搜索 `TaCZ BCn` 即可核对上传格式与回收原因。
+
+BC7、BC3、BC1 都有损。首次编码大图或从枪包重新加载时可能卡顿。为了减少反复切枪时的等待，因超出预算而释放的压缩数据最多在系统内存中暂存 128 MiB。超时释放的数据不再暂存。
+
+## 构建
+
+使用 JDK 17 和仓库里的 Gradle Wrapper。运行 `.\gradlew.bat build`，成品在 `build/libs/`。Linux 和 macOS 使用 `./gradlew build`。
+
+可选的 GPU 检查需要图形桌面和本地 TaCZ 默认枪包。把参数改为你的实际路径。
+
+```powershell
+.\gradlew.bat verifyGpu -PtaczAssets="D:/path/to/tacz_default_gun/assets/tacz"
+```
+
+## 许可证
+
+本项目的模组代码和文档采用 [MIT 许可证](LICENSE)。[Gradle Wrapper](gradle/wrapper/LICENSE) 沿用 Apache 2.0。Minecraft、TaCZ、枪包、光影和第三方模组的权利归各自作者，仓库不分发这些资源。

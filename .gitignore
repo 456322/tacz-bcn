@@ -1,0 +1,17 @@
+!src/test/
+!src/test/**
+run/
+build/
+build-*/
+.gradle/
+logs/
+out/
+.idea/
+*.iml
+.vscode/
+*.log
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+hs_err_pid*
+.DS_Store

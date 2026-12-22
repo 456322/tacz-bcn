@@ -1,0 +1,18 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.taczbcn.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "taczbcn.refmap.json",
+  "client": [
+    "TextureAccessMixin",
+    "NativeImageAccessor",
+    "SimpleTextureMixin",
+    "OculusPbrMixin",
+    "ScopeLensMixin",
+    "ScopeThermalMixin",
+    "DirectoryListerAccessor",
+    "SpriteResourceLoaderMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}
