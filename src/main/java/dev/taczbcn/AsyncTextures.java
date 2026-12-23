@@ -12,7 +12,6 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import org.lwjgl.opengl.GL;
 import org.slf4j.Logger;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.IdentityHashMap;
@@ -52,6 +51,7 @@ public final class AsyncTextures {
 
     static void beginReload() {
         generation++;
+        AlphaMaskCache.clearPrepared();
     }
 
     private static final class Job {
@@ -61,10 +61,12 @@ public final class AsyncTextures {
         final boolean material;
         final TexturePreparation source;
         final Blocks cached;
+        final boolean prepareMask;
+        AlphaMask mask;
         final long start = System.nanoTime();
         final long revision = generation;
         volatile boolean cancelled;
-        long uploadNanos;
+        long uploadNanos, peakFrameNanos;
         int frames;
 
         Job(AbstractTexture texture, ResourceLocation id, boolean material, TexturePreparation source, Blocks cached) {
@@ -74,6 +76,8 @@ public final class AsyncTextures {
             this.material = material;
             this.source = source;
             this.cached = cached;
+            prepareMask = source != null && source.protectAlpha() && !material && !source.hud()
+                    && AlphaMaskCache.shouldPrepare() && PackTextures.isCandidate(id);
         }
 
         int reservation() {
@@ -112,9 +116,9 @@ public final class AsyncTextures {
         try {
             UploadPlan plan;
             try (var in = resource.open()) {
-                plan = UploadPlan.read(new ByteArrayInputStream(in.readNBytes(24)));
+                plan = UploadPlan.read(in);
             }
-            if (plan == null) return false;
+            if (plan == null || !TexturePolicy.streamable(plan.width(), plan.height())) return false;
             boolean compress = !material && (model || hud && TaczBcn.COMPRESS_HUD.get())
                     && TexturePolicy.compressible(plan.width(), plan.height(), TaczBcn.MIN_PIXELS.get());
             var source = new TexturePreparation(id, manager, plan, hud, compress,
@@ -129,7 +133,7 @@ public final class AsyncTextures {
     }
 
     static boolean restore(AbstractTexture texture, ResourceLocation id, Blocks blocks) {
-        if (!enabled()) return false;
+        if (!enabled() || !TexturePolicy.streamable(blocks.width(), blocks.height())) return false;
         return schedule(new Job(texture, id, false, null, blocks));
     }
 
@@ -217,6 +221,15 @@ public final class AsyncTextures {
 
     private static void encode(Job job, TexturePreparation.Decoded decoded) {
         try {
+            if (job.prepareMask && !job.obsolete()) {
+                // BC1 is opaque. BC3 preserves zero alpha and BC7 is checked against this
+                // same predicate by the encoder. Publish only after final upload succeeds.
+                try {
+                    job.mask = AlphaMask.fromRgba(decoded.rgba(), job.source.plan().width(), job.source.plan().height());
+                } catch (RuntimeException | OutOfMemoryError failure) {
+                    LOG.debug("Falling back to AR image readback for {}", job.id, failure);
+                }
+            }
             Blocks result = job.source.encode(decoded, encoder, job::obsolete);
             READY.add(new Ready(job, result, false, null));
         } catch (RuntimeException | LinkageError | OutOfMemoryError failure) {
@@ -240,12 +253,13 @@ public final class AsyncTextures {
         if (preview) return;
         CURRENT.remove(job.texture);
         IDS.remove(job.target, job);
+        if (job.mask != null) AlphaMaskCache.prepare(job.id, job.mask);
         if (image.format() != 0) TextureStreaming.retain(job.texture, image);
         if (TaczBcn.LOG_TEXTURES.get()) {
             String format = image.format() == 0 ? "RGBA8" : image.format() == GL_COMPRESSED_RGBA_BPTC_UNORM ? "BC7" : "S3TC";
-            LOG.info("TaCZ BCn {} {} ({}x{}, {}) {} bytes, {} upload frames, {} us render work, {} ms elapsed",
+            LOG.info("TaCZ BCn {} {} ({}x{}, {}) {} bytes, {} upload frames, {} us render work, {} us peak per job/frame, {} ms elapsed",
                     job.cached == null ? "streamed" : "restored", job.id, image.width(), image.height(), format,
-                    image.data().length, job.frames, job.uploadNanos / 1000, (System.nanoTime() - job.start) / 1000000);
+                    image.data().length, job.frames, job.uploadNanos / 1000, job.peakFrameNanos / 1000, (System.nanoTime() - job.start) / 1000000);
         }
     }
 
@@ -272,11 +286,12 @@ public final class AsyncTextures {
             if (encoder == null) LOG.warn("No separate BC7 context, using S3TC or RGBA for background uploads");
         }
         if (CURRENT.isEmpty() && running == 0) return;
-        dispatch();
         long start = System.nanoTime();
+        dispatch();
         int allowance = TaczBcn.UPLOAD_MIB.get() << 20, micros = TaczBcn.UPLOAD_MICROS.get();
         Job last = null;
-        while (allowance > 0) {
+        long frameNanos = 0;
+        while (allowance > 0 && System.nanoTime() - start < micros * 1000L) {
             if (active == null) active = READY.poll();
             if (active == null) return;
             Job job = active.job;
@@ -300,14 +315,23 @@ public final class AsyncTextures {
                 long now = System.nanoTime();
                 int chunk = UploadPlan.nextChunk(before, allowance, now - start, micros);
                 if (chunk == 0) break;
-                if (job != last) job.frames++;
-                last = job;
+                if (job != last) {
+                    job.frames++;
+                    last = job;
+                    frameNanos = 0;
+                }
                 boolean done = upload.step(job.target, chunk);
                 allowance -= before - upload.remaining();
-                job.uploadNanos += System.nanoTime() - now;
+                long elapsed = System.nanoTime() - now;
+                job.uploadNanos += elapsed;
+                frameNanos += elapsed;
+                job.peakFrameNanos = Math.max(job.peakFrameNanos, frameNanos);
                 if (done) {
-                    complete(job, image, active.preview);
+                    boolean preview = active.preview;
+                    complete(job, image, preview);
                     finishTransfer();
+                    // A final glTexImage call may serialize with the driver. Never stack two in one frame.
+                    if (!preview) return;
                 }
             } catch (RuntimeException | LinkageError failure) {
                 recover(job, failure);

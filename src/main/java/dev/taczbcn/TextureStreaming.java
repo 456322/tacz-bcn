@@ -60,6 +60,7 @@ public final class TextureStreaming {
         Entry old = LIVE.remove(texture);
         if (old != null) {
             BY_ID.remove(old.id, old);
+            AlphaMaskCache.discard(old.location);
             BUDGET.remove(old);
         }
     }
@@ -120,18 +121,20 @@ public final class TextureStreaming {
         used(BY_ID.get(id));
     }
 
-    static void materialSize(int id, int normal, int specular) {
+    static boolean materialSize(int id, int normal, int specular) {
         Entry e = BY_ID.get(id);
-        if (e == null) return;
+        int[] maps = {normal, specular};
+        // Iris/Oculus now owns both maps, including maps attached to a tiny base.
+        for (int map : maps) {
+            Entry standalone = BY_ID.get(map);
+            if (standalone != null && standalone != e) untrack(standalone.texture);
+        }
+        if (e == null) return false;
         int previous = glGetInteger(GL_TEXTURE_BINDING_2D);
         try {
             long bytes = 0;
-            for (int map : new int[]{normal, specular}) {
+            for (int map : maps) {
                 if (map <= 0 || !glIsTexture(map)) continue;
-                // Standalone charm materials are budgeted individually until Iris/Oculus claims them.
-                // Drop only the independent charge, keeping any in-flight transfer alive.
-                Entry standalone = BY_ID.get(map);
-                if (standalone != null && standalone != e) untrack(standalone.texture);
                 long planned = AsyncTextures.pendingBytes(map);
                 if (planned > 0) {
                     bytes += planned;
@@ -143,6 +146,7 @@ public final class TextureStreaming {
             }
             e.maps = bytes;
             BUDGET.record(e, e.bytes + bytes, frame);
+            return true;
         } finally {
             GlStateManager._bindTexture(previous);
         }

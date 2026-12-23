@@ -160,7 +160,9 @@ public final class TextureGpuCheck {
         try (var displays = Files.walk(assets.resolve("display"))) {
             for (Path path : displays.filter(Files::isRegularFile).toList()) {
                 if (MeshTextureIndex.isDisplay(assets.relativize(path).toString().replace('\\', '/'))) {
-                    MeshTextureIndex.collect(JsonParser.parseString(Files.readString(path)), new HashSet<>(), models);
+                    try (var reader = Files.newBufferedReader(path)) {
+                        MeshTextureIndex.collectDisplay(reader, new HashSet<>(), models);
+                    }
                 }
             }
         }

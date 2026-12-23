@@ -6,6 +6,10 @@ final class TexturePolicy {
 
     private TexturePolicy() {}
 
+    static boolean streamable(int width, int height) {
+        return width > 64 || height > 64;
+    }
+
     static boolean compressible(int width, int height, int minPixels) {
         return Math.max(width, height) >= 1024 && (long) width * height >= minPixels;
     }

@@ -1,6 +1,5 @@
 package dev.taczbcn;
 
-import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
@@ -9,9 +8,12 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.nio.file.Files;
+import java.io.StringReader;
+import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
 
@@ -27,6 +29,99 @@ public class MeshTextureIndexTest {
     }
 
     @Test
+    public void cachesPackOwnershipUntilTheResourceGenerationChanges() throws Exception {
+        ResourceLocation texture = id("external:textures/skins/cached.png");
+        var root = temporary.newFolder().toPath();
+        try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
+                List.of(TestResources.pack("test", root)))) {
+            MeshTextureIndex.reload(resources, false);
+            AtomicInteger sourceChecks = new AtomicInteger();
+            assertTrue(MeshTextureIndex.isGunPackCached(texture, () -> {
+                sourceChecks.incrementAndGet();
+                return PackTextures.SOURCE;
+            }));
+            assertTrue(MeshTextureIndex.isGunPackCached(texture, () -> {
+                sourceChecks.incrementAndGet();
+                return "other_mod";
+            }));
+            assertEquals(1, sourceChecks.get());
+
+            MeshTextureIndex.reload(resources, false);
+            assertFalse(MeshTextureIndex.isGunPackCached(texture, () -> {
+                sourceChecks.incrementAndGet();
+                return "other_mod";
+            }));
+            assertEquals(2, sourceChecks.get());
+        }
+    }
+
+    @Test
+    public void streamsDisplayReferencesWithGsonLeniencyAndLastValueSemantics() throws Exception {
+        Set<ResourceLocation> indexed = new HashSet<>();
+        var models = new java.util.HashMap<ResourceLocation, Set<ResourceLocation>>();
+        MeshTextureIndex.collectDisplay(new StringReader("""
+                // Unknown metadata is skipped; duplicate fields retain Gson's last-value behavior.
+                { "model": "pack:gun/base", "texture": "pack:skins/first",
+                  "metadata": { "very": [1, 2, { "ignored": true }] },
+                  "lod": { "model": "pack:gun/low", "texture": "pack:skins/low", "ignored": [1, 2] },
+                  "shell": { "model": "pack:shell/old", "model": "pack:shell/brass",
+                             "texture": "pack:skins/old", "texture": "pack:skins/brass" },
+                  "entity": false,
+                  "texture": "pack:skins/base" }
+                """), indexed, models);
+
+        ResourceLocation base = id("pack:textures/skins/base.png");
+        ResourceLocation low = id("pack:textures/skins/low.png");
+        ResourceLocation brass = id("pack:textures/skins/brass.png");
+        assertEquals(Set.of(base, low, brass), indexed);
+        assertEquals(Set.of(id("pack:gun/base")), models.get(base));
+        assertEquals(Set.of(id("pack:gun/low")), models.get(low));
+        assertEquals(Set.of(id("pack:shell/brass")), models.get(brass));
+    }
+
+    @Test
+    public void malformedStreamDoesNotPartiallyAddReferences() throws Exception {
+        Set<ResourceLocation> indexed = new HashSet<>();
+        var models = new java.util.HashMap<ResourceLocation, Set<ResourceLocation>>();
+        try {
+            MeshTextureIndex.collectDisplay(new StringReader("""
+                    {"model":"pack:gun/broken", "texture":"pack:skins/broken", "ignored":[
+                    """), indexed, models);
+            fail("Expected malformed display JSON to be rejected");
+        } catch (IOException | RuntimeException expected) {
+            assertTrue(indexed.isEmpty());
+            assertTrue(models.isEmpty());
+        }
+    }
+
+    @Test
+    public void parallelIndexUsesResolvedPackPriority() throws Exception {
+        var lower = temporary.newFolder("lower").toPath();
+        var higher = temporary.newFolder("higher").toPath();
+        var lowerDisplay = lower.resolve("assets/catalog/display/guns/shared.json");
+        var higherDisplay = higher.resolve("assets/catalog/display/guns/shared.json");
+        Files.createDirectories(lowerDisplay.getParent());
+        Files.createDirectories(higherDisplay.getParent());
+        Files.writeString(lowerDisplay, "{\"model\":\"pack:gun/lower\",\"texture\":\"pack:skin/lower\"}");
+        Files.writeString(higherDisplay, "{\"model\":\"pack:gun/higher\",\"texture\":\"pack:skin/higher\"}");
+        for (int i = 0; i < 128; i++) {
+            var display = lower.resolve("assets/catalog/display/guns/item_" + i + ".json");
+            Files.createDirectories(display.getParent());
+            Files.writeString(display, "{\"model\":\"pack:gun/item_" + i + "\",\"texture\":\"pack:skins/item_" + i + "\"}");
+        }
+
+        try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
+                List.of(TestResources.pack("tacz_resources", lower), TestResources.pack("tacz_resources", higher)))) {
+            MeshTextureIndex.reload(resources, true);
+            assertFalse(PackTextures.isCandidate(id("pack:textures/skin/lower.png")));
+            assertTrue(PackTextures.isCandidate(id("pack:textures/skin/higher.png")));
+            for (int i = 0; i < 128; i++) {
+                assertTrue(PackTextures.isCandidate(id("pack:textures/skins/item_" + i + ".png")));
+            }
+        }
+    }
+
+    @Test
     public void recognizesOnlyTaCZDisplayDirectories() {
         for (String folder : new String[]{"guns", "attachments", "attachment_variants", "slot_adapters",
                 "ammo", "blocks"}) {
@@ -39,9 +134,9 @@ public class MeshTextureIndexTest {
     }
 
     @Test
-    public void includesAutoDetectedMeshesAndLodsButNotUiOrEffects() {
+    public void includesAutoDetectedMeshesAndLodsButNotUiOrEffects() throws IOException {
         Set<ResourceLocation> indexed = new HashSet<>();
-        MeshTextureIndex.collect(JsonParser.parseString("""
+        MeshTextureIndex.collectDisplay(new StringReader("""
                 {
                   // Mesh Loader auto-detects poly_mesh, without a model_type field.
                   "model": "pack:gun/sample", "texture": "pack:skins/base",
@@ -51,7 +146,7 @@ public class MeshTextureIndexTest {
                   "hud": "pack:skins/ui", "slot": "pack:skins/icon",
                   "muzzle_flash": {"model": "pack:flash", "texture": "pack:skins/flash"}
                 }
-                """), indexed);
+                """), indexed, new java.util.HashMap<>());
         assertEquals(Set.of(id("pack:textures/skins/base.png"),
                 id("pack:textures/skins/low.png"),
                 id("pack:textures/casing/brass.png"),
@@ -59,26 +154,26 @@ public class MeshTextureIndexTest {
     }
 
     @Test
-    public void skipsInvalidIdsMaterialMapsAndTexturesAlreadyHandledByTaCZ() {
+    public void skipsInvalidIdsMaterialMapsAndTexturesAlreadyHandledByTaCZ() throws IOException {
         Set<ResourceLocation> indexed = new HashSet<>();
         for (String texture : new String[]{"pack:skins/base_s", "pack:skins/base_n", "pack:skins/base_e",
                 "pack:gun/uv/base", "pack:hud/base", "minecraft:entity/pig/pig", "pack:Bad ID", ""}) {
-            MeshTextureIndex.collect(JsonParser.parseString("""
+            MeshTextureIndex.collectDisplay(new StringReader("""
                     {"model":"pack:sample", "texture":"%s", "lod":false}
-                    """.formatted(texture)), indexed);
+                    """.formatted(texture)), indexed, new java.util.HashMap<>());
         }
-        MeshTextureIndex.collect(JsonParser.parseString("""
+        MeshTextureIndex.collectDisplay(new StringReader("""
                 {"texture":"pack:other", "entity":{"model": {}, "texture": 3}}
-                """), indexed);
+                """), indexed, new java.util.HashMap<>());
         assertTrue(indexed.isEmpty());
     }
 
     @Test
-    public void indexesCharmDefinitionTextureAndItsBedrockModel() {
+    public void indexesCharmDefinitionTextureAndItsBedrockModel() throws IOException {
         Set<ResourceLocation> indexed = new HashSet<>();
         Set<ResourceLocation> charms = new HashSet<>();
         var models = new java.util.HashMap<ResourceLocation, Set<ResourceLocation>>();
-        MeshTextureIndex.collectCharm(JsonParser.parseString("""
+        MeshTextureIndex.collectCharm(new StringReader("""
                 {"model":"custom_pack:charm/fox", "texture":"custom_pack:skins/fox"}
                 """), indexed, models, charms);
 
@@ -93,13 +188,13 @@ public class MeshTextureIndexTest {
     }
 
     @Test
-    public void doesNotTreatUiMaterialOrMinecraftTexturesAsCharmColorMaps() {
+    public void doesNotTreatUiMaterialOrMinecraftTexturesAsCharmColorMaps() throws IOException {
         Set<ResourceLocation> indexed = new HashSet<>();
         Set<ResourceLocation> charms = new HashSet<>();
         var models = new java.util.HashMap<ResourceLocation, Set<ResourceLocation>>();
         for (String texture : new String[]{"custom_pack:skins/fox_n", "custom_pack:skins/fox_s",
                 "custom_pack:skins/fox_e", "custom_pack:gui/fox", "minecraft:entity/pig/pig"}) {
-            MeshTextureIndex.collectCharm(JsonParser.parseString("""
+            MeshTextureIndex.collectCharm(new StringReader("""
                     {"model":"custom_pack:charm/fox", "texture":"%s"}
                     """.formatted(texture)), indexed, models, charms);
         }

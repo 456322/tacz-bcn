@@ -19,6 +19,8 @@ public class UploadPlanTest {
 
     @Test
     public void validatesActualSourceDimensionsBeforeScheduling() throws IOException {
+        assertNull(plan(64, 64));
+        assertNull(plan(64, 1));
         assertNull(plan(1023, 1023));
         assertEquals(new UploadPlan(1, 1024), plan(1, 1024));
         assertEquals(1547 * 516 * 4, plan(1547, 516).bytes());

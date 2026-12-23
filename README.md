@@ -1,10 +1,39 @@
 # TaCZ BCn
 
-[下载 0.7.0](https://github.com/456322/tacz-bcn/releases/tag/v0.7.0) · 1.21.1 NeoForge / 1.20.1 Forge · 仅客户端
+[下载 1.0.0](https://github.com/456322/tacz-bcn/releases/tag/v1.0.0) · 1.21.1 NeoForge / 1.20.1 Forge · 仅客户端
 
 装上大枪包后，还没拿出枪，显存就多占了 1 GiB。我们在 Halo 枪包里找到了一个原因。TaCZ 单独加载工作台等方块的贴图，Minecraft 又把它们拼进了方块图集。光是这张图集，连同缩小后的各级贴图就有 1,364 MiB。
 
 TaCZ BCn 让这些独立贴图不再重复进入图集。在同一套客户端上，方块图集缩到了 5.33 MiB。拿枪时用到的贴图也有独立的显存预算。换过一圈枪之后，用不到的贴图会陆续释放。枪包里的 PNG 和模型文件保持原样。
+
+## 1.0.0
+
+1.21.1 NeoForge 和 1.20.1 Forge 都可以搭配快速渲染与 Mesh Loader。大贴图在后台解码，分帧上传。用不到的贴图和模型会自动回收。枪包作者可以保留原图，玩家可以按显卡容量调整预算。
+
+把同一把 VK78 的底图从 1K 换到 4K，单次绘制的 GPU 耗时中位数从 0.155 毫秒变成了 0.158 毫秒。更明显的差别在显存上。一张 4K 底图用 RGBA8 要 64 MiB，用 BC7 只要 16 MiB。测试用的是 RTX 4070 Laptop，开启快速渲染、关闭光影。[查看三次测试的完整数据](docs/verification.md)
+
+枪包作者只给一个方块画了一个面，TaCZ 过去仍会为另外五个面创建占位对象。现在模型烘焙时会先算出哪些面有效，只为这些面分配空间。即使贴图还在上传，快速渲染也只会收到这个面的 4 个顶点。
+
+在 Forge 上预热默认包和 Halo 的 188 个枪械外观后，面对象从 700,086 个降到 372,676 个。仅面、顶点和相关数组就少占了 **48.47 MiB Java 堆内存**。NeoForge 上另测了六把 Halo 枪，开关前后同一视角的画面逐像素一致。[查看测试数据](docs/verification.md)
+
+零厚度薄片会保留有面积的正反面，取单点颜色的 UV 也能照常使用。模型仍按每个有效面 4 个顶点绘制，保留各面的 UV 和法线。若附属模组依赖固定六个面的数组，可关闭 `compactCubeFaces` 并按 F3+T 重载资源。
+
+## 0.9.0 的贴图流送与快速渲染
+
+1.21.1 NeoForge 和 1.20.1 Forge 都支持 Accelerated Rendering 1.0.18-alpha。启用透明面剔除时，后台线程会在大图上传前生成透明度位图。等完整贴图上传成功，快速渲染就可以直接用它剔除不可见的面。缓存未命中时仍会读回显卡里的贴图。
+
+- **宽和高都不超过 64 像素**的独立贴图交给原版管理，不占流送预算，也不会被本模组定时回收。65 × 64 仍参与流送。
+- 大图分帧写入映射缓冲，整张上传完成前保留旧图或预览。同一帧最多提交一张后台准备好的完整贴图。
+- 注册枪包时，模组跳过无关的 JSON 字段。较大的索引分两批并行读取，同一模型的多个皮肤可以复用 UV 统计。重新扫描未改动的 ZIP 枪包时，TaCZ 可复用上次校验通过的描述信息。
+- 无光影实测中，完整 mip 链没有带来稳定的加速。4K BC7 的单张显存占用从 16 MiB 增到 21.33 MiB，因此本版继续只上传第 0 级。[查看实测方法和数据](docs/verification.md)
+
+## 0.8.0 的内存优化
+
+同一把枪换了皮肤，枪身的形状往往没变。现在同一份模型里的相同几何只留一份，骨骼、动画、配件显隐和贴图仍然各用各的。把默认包和 Halo 的 188 个枪械外观全部预热后，Java 堆少用了约 **254 MiB**。只用一两个外观时，节省量也会小得多。
+
+开启 TaCZ 的懒加载后，枪械模型闲置 **5 分钟**会陆续回收。TaCZ 定期预热的背包物品和正在绘制的模型会继续保留。再次使用时由 TaCZ 重建，第一次切回复杂模型可能有短暂等待。贴图和模型各自计时，512 MiB 的贴图显存预算不限制 Java 堆。
+
+在 Forge 的 Accelerated Rendering 1.0.18-alpha 上，透明面剔除只需记录每个像素是否完全透明。四张 4K 图的常驻缓存从 **256 MiB 降到约 8 MiB**。0.8.0 首次读回仍需要临时图像。[查看测试条件和适用范围](docs/verification.md)
 
 ## 安装
 
@@ -12,12 +41,12 @@ TaCZ BCn 让这些独立贴图不再重复进入图集。在同一套客户端�
 
 | Minecraft | 加载器 | 下载 | 实测 TaCZ |
 | --- | --- | --- | --- |
-| 1.21.1 | NeoForge 21.1.x | [NeoForge 版](https://github.com/456322/tacz-bcn/releases/download/v0.7.0/tacz-bcn-neoforge-1.21.1-0.7.0.jar) | [1.2.0-hotfix2](https://modrinth.com/mod/timeless-and-classics-zero/version/ynVt8gti) |
-| 1.20.1 | Forge 47.x | [Forge 版](https://github.com/456322/tacz-bcn/releases/download/v0.7.0/tacz-bcn-forge-1.20.1-0.7.0.jar) | 1.1.8-hotfix2、1.2.0-hotfix2 |
+| 1.21.1 | NeoForge 21.1.x | [NeoForge 版](https://github.com/456322/tacz-bcn/releases/download/v1.0.0/tacz-bcn-neoforge-1.21.1-1.0.0.jar) | [1.2.0-hotfix2](https://modrinth.com/mod/timeless-and-classics-zero/version/ynVt8gti) |
+| 1.20.1 | Forge 47.x | [Forge 版](https://github.com/456322/tacz-bcn/releases/download/v1.0.0/tacz-bcn-forge-1.20.1-1.0.0.jar) | 1.1.8-hotfix2、1.2.0-hotfix2 |
 
 ### TaCZ Charms 挂件
 
-装了 TaCZ Charms 后，挂件和枪械共用同一份显存预算。Charms 1.1.1 自带 19 张底图，最大 256 × 256，全部保留原色。它们加起来约 1.25 MiB，闲置后可以回收。换上高清挂件包时，模组会按实际模型的 UV 判断是否适合压缩。
+符合流送条件的 TaCZ Charms 挂件和枪械共用同一份显存预算。Charms 1.1.1 自带 19 张底图，最大 256 × 256，全部保留原色。它们加起来约 1.25 MiB。0.9.0 保留其中 7 张 64 × 64 小图，另外 12 张闲置后可以回收。换上高清挂件包时，模组会按实际模型的 UV 判断是否适合压缩。
 
 挂件包作者可以在 `assets/<命名空间>/tacz_charms/charms/*.json` 中用 `model` 和 `texture` 指定模型与底图。两者可以不同名，也可以来自不同的命名空间。改完资源包按 F3+T 就能刷新对应关系。
 
@@ -25,7 +54,7 @@ TaCZ BCn 让这些独立贴图不再重复进入图集。在同一套客户端�
 
 ### 其他模组
 
-NeoForge 21.1.219 实测搭配 [Mesh Loader 0.3.0](https://modrinth.com/mod/tacz-mesh-loader/version/br1MuS1v)、[Iris 1.8.12](https://modrinth.com/mod/iris/version/t3ruzodq) 和 [Sodium 0.6.13](https://modrinth.com/mod/sodium/version/Pb3OXVqC)。光影使用 Complementary Unbound r5.8.1 的 labPBR 模式。
+NeoForge 21.1.219 实测搭配 [Accelerated Rendering 1.0.18-alpha](https://www.curseforge.com/minecraft/mc-mods/accelerated-rendering/files/10462349)、[Mesh Loader 0.3.0](https://modrinth.com/mod/tacz-mesh-loader/version/br1MuS1v)、[Iris 1.8.12](https://modrinth.com/mod/iris/version/t3ruzodq) 和 [Sodium 0.6.13](https://modrinth.com/mod/sodium/version/Pb3OXVqC)。光影使用 Complementary Unbound r5.8.1 的 labPBR 模式。
 
 | Forge 1.20.1 实测组合 | 说明 |
 | --- | --- |
@@ -34,7 +63,7 @@ NeoForge 21.1.219 实测搭配 [Mesh Loader 0.3.0](https://modrinth.com/mod/tacz
 | [Accelerated Rendering 1.0.18-alpha](https://www.curseforge.com/minecraft/mc-mods/accelerated-rendering/files/10462363) | 检查 BC7 压缩前后的透明像素，避免加速渲染误判可见面 |
 | Oculus 1.8.0、Embeddium 0.3.31 | 用 Complementary Unbound r5.8.1 的 labPBR 模式验证，法线和高光保留原图 |
 
-挂件、快速渲染、Mesh Loader 和光影都可选。快速渲染的实测范围是 Forge 1.20.1。OptiFine 尚未测试。
+挂件、快速渲染、Mesh Loader 和光影都可选。透明度位图只在上述两款 1.0.18-alpha 发布包上启用。OptiFine 尚未测试。
 
 ## 哪些图会被压缩
 
@@ -73,8 +102,13 @@ NeoForge 21.1.219 实测搭配 [Mesh Loader 0.3.0](https://modrinth.com/mod/tacz
 | 设置 | 默认值 | 作用 |
 | --- | ---: | --- |
 | `enabled` | `true` | 总开关 |
+| `cacheZipMetadata` | `true` | 复用未变更的 ZIP 枪包描述。打包工具会保留文件大小及时间戳时建议关闭并重启 |
 | `textureBudgetMiB` | `512` | 独立贴图预算。设为 0 关闭超预算回收 |
 | `textureIdleSeconds` | `300` | 贴图及配套光影材质的闲置秒数。设为 0 关闭超时回收 |
+| `compactCubeFaces` | `true` | 烘焙时跳过缺失面和面积为零的面，只为有效面分配空间。无需安装快速渲染 |
+| `shareGunGeometry` | `true` | 共享同源、逐项一致的模型几何。遇到改写顶点的附属模组时可关闭 |
+| `compactAlphaMasks` | `true` | 将快速渲染用到的枪包透明度缓存压成位图。未安装快速渲染时无效 |
+| `modelIdleSeconds` | `300` | 枪械模型和动画的闲置秒数。设为 0 关闭回收，需开启 TaCZ 的 `EnableLazyClientAssetLoad` |
 | `asyncUploads` | `true` | 大图后台准备、分帧上传。遇到兼容问题可关闭，恢复同步加载 |
 | `uploadMiBPerFrame` | `4` | 每帧分批传输的 MiB 上限。调低可减少每帧工作量，完整贴图出现得更晚 |
 | `uploadBudgetMicros` | `1500` | 每帧上传的目标用时，单位为微秒。达到后暂停提交下一块 |

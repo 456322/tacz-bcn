@@ -18,12 +18,12 @@ final class PackTextures {
     }
 
     static boolean isGunPack(ResourceLocation id) {
-        return isGunPack(id, () -> Minecraft.getInstance().getResourceManager().getResource(id)
+        return MeshTextureIndex.isGunPackCached(id, () -> Minecraft.getInstance().getResourceManager().getResource(id)
                 .map(Resource::sourcePackId).orElse(""));
     }
 
     static boolean isGunPack(ResourceLocation id, Supplier<String> source) {
-        return "tacz".equals(id.getNamespace()) || MeshTextureIndex.isCharm(id) || SOURCE.equals(source.get());
+        return MeshTextureIndex.isGunPack(id, source);
     }
 
     static void reload(ResourceManager resources) {

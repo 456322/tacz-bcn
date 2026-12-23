@@ -10,6 +10,7 @@ final class ClientConfigReload {
     static PreparableReloadListener listener(Runnable refresh) {
         return (barrier, resources, prepareProfiler, applyProfiler, worker, main) -> {
             AsyncTextures.beginReload();
+            SharedGeometry.clear();
             return CompletableFuture.runAsync(() -> {
                 refresh.run();
                 PackTextures.reload(resources);

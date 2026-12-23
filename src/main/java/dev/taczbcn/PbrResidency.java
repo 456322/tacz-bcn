@@ -108,8 +108,10 @@ public final class PbrResidency {
             // The shared single-color fallback textures are never owned by a gun.
             int n = normal.invoke(holder) instanceof SimpleTexture t ? t.getId() : 0;
             int s = specular.invoke(holder) instanceof SimpleTexture t ? t.getId() : 0;
-            TextureStreaming.materialSize(base, n, s);
-            return n == 0 && s == 0 ? null : new MaterialCache.Maps(holder, n, s);
+            // Even an unmanaged tiny base may own larger shader maps. Transfer ownership
+            // first, then exclude the entire holder from BCn eviction in that case.
+            if (n == 0 && s == 0 || !TextureStreaming.materialSize(base, n, s)) return null;
+            return new MaterialCache.Maps(holder, n, s);
         }
 
         MaterialCache.InUse active() throws ReflectiveOperationException {

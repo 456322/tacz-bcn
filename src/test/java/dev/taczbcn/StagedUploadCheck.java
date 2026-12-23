@@ -18,6 +18,20 @@ final class StagedUploadCheck {
             glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
             glPixelStorei(GL_UNPACK_SKIP_ROWS, 2);
             glBindBuffer(GL_PIXEL_UNPACK_BUFFER, other);
+            byte[] tiny = {1, 2, 3, 4};
+            try (var direct = new StagedUpload(tiny, 1, 1, 0, false, false)) {
+                assertTrue(direct.step(target, 4));
+                assertEquals(0, direct.remaining());
+                assertEquals(original, glGetInteger(GL_TEXTURE_BINDING_2D));
+                assertEquals(other, glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING));
+                assertEquals(8, glGetInteger(GL_UNPACK_ALIGNMENT));
+                assertEquals(2, glGetInteger(GL_UNPACK_SKIP_ROWS));
+                glBindTexture(GL_TEXTURE_2D, target);
+                ByteBuffer pixel = ByteBuffer.allocateDirect(4);
+                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+                assertEquals(ByteBuffer.wrap(tiny), pixel);
+                glBindTexture(GL_TEXTURE_2D, original);
+            }
             byte[] pixels = new byte[257 * 257 * 4];
             new Random(49).nextBytes(pixels);
             try (var abort = new StagedUpload(pixels, 257, 257, 0, true, false)) {

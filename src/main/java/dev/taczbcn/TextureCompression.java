@@ -25,6 +25,7 @@ public final class TextureCompression {
     public static boolean tryUpload(AbstractTexture texture, ResourceLocation id, NativeImage image,
                                     boolean blur, boolean clamp) {
         TextureStreaming.forget(texture);
+        if (!TexturePolicy.streamable(image.getWidth(), image.getHeight())) return false;
         String path = id.getPath();
         boolean hud = TexturePolicy.isHudTexture(path);
         boolean model = PackTextures.isCandidate(id);

@@ -7,6 +7,16 @@ import static org.junit.Assert.assertTrue;
 
 public class TexturePolicyTest {
     @Test
+    public void tinyTexturesStayOutsideStreamingOnlyWhenBothSidesFit() {
+        assertFalse(TexturePolicy.streamable(1, 1));
+        assertFalse(TexturePolicy.streamable(64, 64));
+        assertFalse(TexturePolicy.streamable(1, 64));
+        assertTrue(TexturePolicy.streamable(65, 64));
+        assertTrue(TexturePolicy.streamable(64, 65));
+        assertTrue(TexturePolicy.streamable(1, 1024));
+    }
+
+    @Test
     public void keepsSub1KPixelArtUncompressedEvenWithOldSettings() {
         assertFalse(TexturePolicy.compressible(256, 256, 16));
         assertFalse(TexturePolicy.compressible(1023, 1023, TexturePolicy.DEFAULT_MIN_PIXELS));

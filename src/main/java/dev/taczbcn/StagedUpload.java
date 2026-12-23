@@ -18,6 +18,7 @@ import static org.lwjgl.opengl.GL14C.GL_TEXTURE_LOD_BIAS;
 import static org.lwjgl.opengl.GL15C.*;
 import static org.lwjgl.opengl.GL21C.GL_PIXEL_UNPACK_BUFFER;
 import static org.lwjgl.opengl.GL21C.GL_PIXEL_UNPACK_BUFFER_BINDING;
+import static org.lwjgl.opengl.GL30C.*;
 import static org.lwjgl.opengl.GL42C.GL_COMPRESSED_RGBA_BPTC_UNORM;
 
 /**
@@ -38,6 +39,7 @@ final class StagedUpload implements AutoCloseable {
     private final int totalBytes;
     private byte[] data;
     private ByteBuffer staging;
+    private ByteBuffer mapped;
     private int buffer;
     private int copied;
     private boolean complete;
@@ -98,11 +100,19 @@ final class StagedUpload implements AutoCloseable {
         int amount = Math.min(Math.min(maxBytes, STAGING_CAPACITY), totalBytes - copied);
         if (amount <= 0) throw new IllegalStateException("No upload data remains");
 
+        // The private PBO remains mapped while unbound. Intermediate slices need
+        // neither a GL call nor a second native copy on the render thread.
+        boolean commit = copied + amount == totalBytes;
+        if (mapped != null && !commit) {
+            mapped.put(data, copied, amount);
+            copied += amount;
+            return false;
+        }
+
         // Other render passes can leave a stale error. Do not turn that into a synchronous PNG reload.
         for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; i++) {
             if (i == 7) throw new IllegalStateException("OpenGL context unavailable");
         }
-        boolean commit = copied + amount == totalBytes;
         int oldTexture = commit ? glGetInteger(GL_TEXTURE_BINDING_2D) : 0;
         int oldBuffer = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
         int oldAlignment = commit ? glGetInteger(GL_UNPACK_ALIGNMENT) : 0;
@@ -110,17 +120,38 @@ final class StagedUpload implements AutoCloseable {
         int oldSkipPixels = commit ? glGetInteger(GL_UNPACK_SKIP_PIXELS) : 0;
         int oldSkipRows = commit ? glGetInteger(GL_UNPACK_SKIP_ROWS) : 0;
         try {
+            // Placeholder and preview fit in one step. Avoid a PBO allocation and deletion
+            // for each one, even if another mod left its own unpack buffer bound.
+            if (copied == 0 && commit && format == 0) {
+                if (oldBuffer != 0) glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+                staging = MemoryUtil.memAlloc(amount);
+                staging.put(data).flip();
+                upload(target, MemoryUtil.memAddress(staging));
+                copied = amount;
+                complete = true;
+                close();
+                return true;
+            }
             if (buffer == 0) allocateBuffer();
 
             glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
-            staging.clear();
-            staging.limit(amount);
-            staging.put(data, copied, amount).flip();
-            glBufferSubData(GL_PIXEL_UNPACK_BUFFER, copied, staging);
-            checkError("while filling staged upload buffer");
+            if (mapped != null) {
+                mapped.put(data, copied, amount);
+                if (commit) {
+                    mapped = null;
+                    if (!glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER)) {
+                        throw new IllegalStateException("Driver discarded staged pixels");
+                    }
+                }
+            } else {
+                staging.clear().limit(amount);
+                staging.put(data, copied, amount).flip();
+                glBufferSubData(GL_PIXEL_UNPACK_BUFFER, copied, staging);
+                checkError("while filling staged upload buffer");
+            }
             copied += amount;
             if (copied == totalBytes) {
-                upload(target);
+                upload(target, 0L);
                 complete = true;
                 close();
                 return true;
@@ -150,10 +181,16 @@ final class StagedUpload implements AutoCloseable {
         if (glGetBufferParameteri(GL_PIXEL_UNPACK_BUFFER, GL_BUFFER_SIZE) != totalBytes) {
             throw new IllegalStateException("Driver allocated an unexpected unpack-buffer size");
         }
-        staging = MemoryUtil.memAlloc(Math.min(totalBytes, STAGING_CAPACITY));
+        mapped = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, totalBytes,
+                GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+        if (mapped == null) {
+            // A contiguous mapping may be unavailable. Keep the chunked fallback.
+            glGetError();
+            staging = MemoryUtil.memAlloc(Math.min(totalBytes, STAGING_CAPACITY));
+        }
     }
 
-    private void upload(int target) {
+    private void upload(int target, long pixels) {
         if (!glIsTexture(target)) throw new IllegalArgumentException("Upload target is not a texture");
         glBindTexture(GL_TEXTURE_2D, target);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -162,7 +199,7 @@ final class StagedUpload implements AutoCloseable {
         glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
 
         if (format == 0) {
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
         } else {
             glCompressedTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, totalBytes, 0L);
         }
@@ -216,6 +253,8 @@ final class StagedUpload implements AutoCloseable {
         if (closed) return;
         closed = true;
         if (buffer != 0) {
+            // Deleting a cancelled PBO implicitly unmaps its storage.
+            mapped = null;
             glDeleteBuffers(buffer);
             buffer = 0;
         }

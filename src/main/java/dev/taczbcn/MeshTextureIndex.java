@@ -1,21 +1,32 @@
 package dev.taczbcn;
 
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import com.mojang.logging.LogUtils;
 import net.minecraft.resources.FileToIdConverter;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.io.Reader;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Future;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /** Resolve standalone TaCZ, Mesh Loader and Charms textures to their Bedrock models. */
 final class MeshTextureIndex {
@@ -24,11 +35,41 @@ final class MeshTextureIndex {
     private static final Set<String> FOLDERS = Set.of("guns", "attachments", "attachment_variants",
             "slot_adapters", "ammo", "blocks");
     private static final FileToIdConverter MODELS = FileToIdConverter.json("geo_models");
+    private static final int PARALLEL_THRESHOLD = 128;
+    private static final ThreadPoolExecutor INDEX_READERS = new ThreadPoolExecutor(
+            2, 2, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
+                Thread thread = new Thread(task, "TaCZ mesh index reader");
+                thread.setDaemon(true);
+                thread.setPriority(Thread.NORM_PRIORITY - 1);
+                return thread;
+            });
+    static {
+        INDEX_READERS.allowCoreThreadTimeOut(true);
+    }
+    private static final Object RELOAD_LOCK = new Object();
+    private static long reloadGeneration;
     private record Key(ResourceLocation texture, int width, int height, int percent, int facePixels) {}
+    private record ModelKey(ResourceLocation model, int width, int height, int facePixels) {}
     private record Index(Set<ResourceLocation> additional, Set<ResourceLocation> charms,
                          Map<ResourceLocation, Set<ResourceLocation>> models, ResourceManager resources,
-                         Map<Key, Boolean> results) {}
-    private static volatile Index current = new Index(Set.of(), Set.of(), Map.of(), null, new ConcurrentHashMap<>());
+                         Map<Key, Boolean> results, Map<ModelKey, Optional<PixelArt.Counts>> geometry,
+                         Map<ResourceLocation, Boolean> gunPacks) {}
+    private static volatile Index current = new Index(Set.of(), Set.of(), Map.of(), null,
+            new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+
+    private record ModelTexture(ResourceLocation model, ResourceLocation texture) {}
+
+    private static final class Collected {
+        final Set<ResourceLocation> textures = new HashSet<>();
+        final Set<ResourceLocation> charms = new HashSet<>();
+        final Map<ResourceLocation, Set<ResourceLocation>> models = new HashMap<>();
+
+        void merge(Collected other) {
+            textures.addAll(other.textures);
+            charms.addAll(other.charms);
+            other.models.forEach((texture, ids) -> models.computeIfAbsent(texture, ignored -> new HashSet<>()).addAll(ids));
+        }
+    }
 
     private MeshTextureIndex() {}
 
@@ -39,6 +80,18 @@ final class MeshTextureIndex {
     /** True for a charm's declared color texture and its paired normal/specular maps. */
     static boolean isCharm(ResourceLocation file) {
         return current.charms.contains(file);
+    }
+
+    /** Cache pack ownership once per resource generation for repeated texture upload checks. */
+    static boolean isGunPackCached(ResourceLocation id, Supplier<String> source) {
+        Index index = current;
+        if ("tacz".equals(id.getNamespace()) || index.charms.contains(id)) return true;
+        return index.gunPacks.computeIfAbsent(id, unused -> PackTextures.SOURCE.equals(source.get()));
+    }
+
+    /** Source checks supplied by the active reload must always use that reload's resource directly. */
+    static boolean isGunPack(ResourceLocation id, Supplier<String> source) {
+        return "tacz".equals(id.getNamespace()) || isCharm(id) || PackTextures.SOURCE.equals(source.get());
     }
 
     static boolean pixelArt(ResourceLocation id, int width, int height) {
@@ -52,18 +105,23 @@ final class MeshTextureIndex {
         if (models == null) return false;
         return index.results.computeIfAbsent(new Key(id, width, height, percent, facePixels), unused -> {
             for (var model : models) {
-                var resource = index.resources.getResource(MODELS.idToFile(model));
-                if (resource.isEmpty()) continue;
-                try (Reader reader = resource.get().openAsReader()) {
-                    var stats = PixelArt.count(JsonParser.parseReader(reader).getAsJsonObject(), width, height, facePixels);
-                    if (TaczBcn.CONFIG.isLoaded() && TaczBcn.LOG_TEXTURES.get()) {
-                        LOGGER.info("TaCZ BCn {} UV area below {} pixels: {}/{} faces, pixel art={}",
-                                id, facePixels, stats.small(), stats.faces(), stats.protectedMap(percent));
+                var stats = index.geometry.computeIfAbsent(new ModelKey(model, width, height, facePixels), key -> {
+                    var resource = index.resources.getResource(MODELS.idToFile(key.model()));
+                    if (resource.isEmpty()) return Optional.empty();
+                    try (Reader reader = resource.get().openAsReader()) {
+                        return Optional.of(PixelArt.count(JsonParser.parseReader(reader).getAsJsonObject(),
+                                key.width(), key.height(), key.facePixels()));
+                    } catch (IOException | RuntimeException ex) {
+                        LOGGER.debug("Ignoring unreadable UV data for {}", key.model(), ex);
+                        return Optional.empty();
                     }
-                    if (stats.protectedMap(percent)) return true;
-                } catch (IOException | RuntimeException ex) {
-                    LOGGER.debug("Ignoring unreadable UV data for {}", model, ex);
+                }).orElse(null);
+                if (stats == null) continue;
+                if (TaczBcn.CONFIG.isLoaded() && TaczBcn.LOG_TEXTURES.get()) {
+                    LOGGER.info("TaCZ BCn {} UV area below {} pixels: {}/{} faces, pixel art={}",
+                            id, facePixels, stats.small(), stats.faces(), stats.protectedMap(percent));
                 }
+                if (stats.protectedMap(percent)) return true;
             }
             return false;
         });
@@ -71,37 +129,93 @@ final class MeshTextureIndex {
 
     // Publish the complete set before TextureManager re-uploads any previously loaded texture.
     static void reload(ResourceManager resources, boolean meshLoader) {
-        Set<ResourceLocation> textures = new HashSet<>();
-        Set<ResourceLocation> charmTextures = new HashSet<>();
-        Map<ResourceLocation, Set<ResourceLocation>> models = new HashMap<>();
-        resources.listResources("display", id -> isDisplay(id.getPath())).forEach((id, resource) -> {
-            if (!PackTextures.isGunPack(id, resource::sourcePackId)) return;
-            try (Reader reader = resource.openAsReader()) {
-                collect(JsonParser.parseReader(reader), textures, models);
-            } catch (IOException | RuntimeException e) {
-                LOGGER.debug("Skipping TaCZ mesh display {}", id, e);
-            }
-        });
-        if (!meshLoader) textures.removeIf(id -> !id.getPath().startsWith("textures/block/uv/"));
-        resources.listResources("tacz_charms/charms", id -> isCharmDefinition(id.getPath()))
-                .forEach((id, resource) -> {
-                    if ("minecraft".equals(id.getNamespace())) return;
-                    try (Reader reader = resource.openAsReader()) {
-                        collectCharm(JsonParser.parseReader(reader), textures, models, charmTextures);
-                    } catch (IOException | RuntimeException e) {
-                        LOGGER.debug("Skipping TaCZ charm definition {}", id, e);
-                    }
-                });
-        publish(textures, charmTextures, models, resources);
-        LOGGER.debug("Indexed {} additional TaCZ model textures", textures.size());
+        long generation;
+        synchronized (RELOAD_LOCK) {
+            generation = ++reloadGeneration;
+        }
+
+        Collected collected = scanEntries(new ArrayList<>(resources.listResources("display",
+                id -> isDisplay(id.getPath())).entrySet()), MeshTextureIndex::scanDisplay);
+        if (!meshLoader) collected.textures.removeIf(id -> !id.getPath().startsWith("textures/block/uv/"));
+        collected.merge(scanEntries(new ArrayList<>(resources.listResources("tacz_charms/charms",
+                id -> isCharmDefinition(id.getPath())).entrySet()), MeshTextureIndex::scanCharm));
+        if (publish(generation, collected, resources)) {
+            LOGGER.debug("Indexed {} additional TaCZ model textures", collected.textures.size());
+        }
     }
 
-    private static void publish(Set<ResourceLocation> textures, Set<ResourceLocation> charms,
-                                Map<ResourceLocation, Set<ResourceLocation>> models, ResourceManager resources) {
+    private static void scanDisplay(Map.Entry<ResourceLocation, Resource> entry,
+                                    Collected collected) {
+        ResourceLocation id = entry.getKey();
+        var resource = entry.getValue();
+        // listResources already resolves each location to the highest-priority pack resource.
+        if (!"tacz".equals(id.getNamespace()) && !PackTextures.SOURCE.equals(resource.sourcePackId())) return;
+        try (Reader reader = resource.openAsReader()) {
+            collectDisplay(reader, collected.textures, collected.models);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Skipping TaCZ mesh display {}", id, e);
+        }
+    }
+
+    private static void scanCharm(Map.Entry<ResourceLocation, Resource> entry,
+                                  Collected collected) {
+        ResourceLocation id = entry.getKey();
+        if ("minecraft".equals(id.getNamespace())) return;
+        try (Reader reader = entry.getValue().openAsReader()) {
+            collectCharm(reader, collected.textures, collected.models, collected.charms);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.debug("Skipping TaCZ charm definition {}", id, e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface EntryScanner {
+        void scan(Map.Entry<ResourceLocation, Resource> entry, Collected collected);
+    }
+
+    private static Collected scanEntries(List<Map.Entry<ResourceLocation, Resource>> entries,
+                                         EntryScanner scanner) {
+        if (entries.size() < PARALLEL_THRESHOLD) return scanRange(entries, scanner, 0, entries.size());
+        int middle = entries.size() / 2;
+        Future<Collected> first = INDEX_READERS.submit(() -> scanRange(entries, scanner, 0, middle));
+        Future<Collected> second = INDEX_READERS.submit(() -> scanRange(entries, scanner, middle, entries.size()));
+        try {
+            Collected result = first.get();
+            result.merge(second.get());
+            return result;
+        } catch (InterruptedException interrupted) {
+            first.cancel(true);
+            second.cancel(true);
+            LOGGER.warn("TaCZ mesh indexing was interrupted; finishing on the reload worker");
+            Collected result = scanRange(entries, scanner, 0, entries.size());
+            Thread.currentThread().interrupt();
+            return result;
+        } catch (ExecutionException | RuntimeException failure) {
+            first.cancel(true);
+            second.cancel(true);
+            LOGGER.warn("Parallel TaCZ mesh indexing failed; finishing on the reload worker", failure);
+            return scanRange(entries, scanner, 0, entries.size());
+        }
+    }
+
+    private static Collected scanRange(List<Map.Entry<ResourceLocation, Resource>> entries,
+                                       EntryScanner scanner, int start, int end) {
+        Collected collected = new Collected();
+        for (int i = start; i < end; i++) scanner.scan(entries.get(i), collected);
+        return collected;
+    }
+
+    private static boolean publish(long generation, Collected collected, ResourceManager resources) {
         Map<ResourceLocation, Set<ResourceLocation>> immutableModels = new HashMap<>();
-        models.forEach((texture, ids) -> immutableModels.put(texture, Set.copyOf(ids)));
-        current = new Index(Set.copyOf(textures), Set.copyOf(charms), Map.copyOf(immutableModels), resources,
+        collected.models.forEach((texture, ids) -> immutableModels.put(texture, Set.copyOf(ids)));
+        Index replacement = new Index(Set.copyOf(collected.textures), Set.copyOf(collected.charms),
+                Map.copyOf(immutableModels), resources, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
                 new ConcurrentHashMap<>());
+        synchronized (RELOAD_LOCK) {
+            if (generation != reloadGeneration) return false;
+            current = replacement;
+            return true;
+        }
     }
 
     static boolean isCharmDefinition(String path) {
@@ -114,27 +228,92 @@ final class MeshTextureIndex {
         return end > 0 && FOLDERS.contains(path.substring("display/".length(), end));
     }
 
-    static void collect(JsonElement display, Set<ResourceLocation> textures) {
-        collect(display, textures, new HashMap<>());
+    /** Read just the display fields used by the texture index. Unknown JSON subtrees are skipped. */
+    static void collectDisplay(Reader source, Set<ResourceLocation> textures,
+                               Map<ResourceLocation, Set<ResourceLocation>> models) throws IOException {
+        JsonReader reader = new JsonReader(source);
+        reader.setLenient(true);
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue();
+            requireEnd(reader);
+            return;
+        }
+
+        ResourceLocation model = null, texture = null;
+        ModelTexture lod = null, shell = null, entity = null;
+        reader.beginObject();
+        while (reader.hasNext()) {
+            switch (reader.nextName()) {
+                case "model" -> model = readId(reader);
+                case "texture" -> texture = readId(reader);
+                case "lod" -> lod = readModelTexture(reader);
+                case "shell" -> shell = readModelTexture(reader);
+                case "entity" -> entity = readModelTexture(reader);
+                default -> reader.skipValue();
+            }
+        }
+        reader.endObject();
+        requireEnd(reader);
+
+        addModel(new ModelTexture(model, texture), textures, models);
+        addModel(lod, textures, models);
+        addModel(shell, textures, models);
+        addModel(entity, textures, models);
     }
 
-    static void collect(JsonElement display, Set<ResourceLocation> textures,
-                        Map<ResourceLocation, Set<ResourceLocation>> models) {
-        if (!display.isJsonObject()) return;
-        JsonObject root = display.getAsJsonObject();
-        addModel(root, textures, models);
-        addModel(root.get("lod"), textures, models);
-        addModel(root.get("shell"), textures, models);
-        addModel(root.get("entity"), textures, models);
-    }
-
-    static void collectCharm(JsonElement definition, Set<ResourceLocation> textures,
+    /** Read a charm's model and texture while skipping metadata unrelated to the index. */
+    static void collectCharm(Reader source, Set<ResourceLocation> textures,
                              Map<ResourceLocation, Set<ResourceLocation>> models,
-                             Set<ResourceLocation> charms) {
-        if (!definition.isJsonObject()) return;
-        JsonObject root = definition.getAsJsonObject();
-        ResourceLocation model = id(root.get("model"));
-        ResourceLocation texture = id(root.get("texture"));
+                             Set<ResourceLocation> charms) throws IOException {
+        ModelTexture pair = readModelTextureDocument(source);
+        addCharm(pair, textures, models, charms);
+    }
+
+    private static ModelTexture readModelTextureDocument(Reader source) throws IOException {
+        JsonReader reader = new JsonReader(source);
+        reader.setLenient(true);
+        ModelTexture result = readModelTexture(reader);
+        requireEnd(reader);
+        return result;
+    }
+
+    private static ModelTexture readModelTexture(JsonReader reader) throws IOException {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue();
+            return null;
+        }
+        ResourceLocation model = null, texture = null;
+        reader.beginObject();
+        while (reader.hasNext()) {
+            switch (reader.nextName()) {
+                case "model" -> model = readId(reader);
+                case "texture" -> texture = readId(reader);
+                default -> reader.skipValue();
+            }
+        }
+        reader.endObject();
+        return new ModelTexture(model, texture);
+    }
+
+    private static ResourceLocation readId(JsonReader reader) throws IOException {
+        if (reader.peek() != JsonToken.STRING) {
+            reader.skipValue();
+            return null;
+        }
+        String name = reader.nextString();
+        return name.isBlank() ? null : ResourceLocation.tryParse(name);
+    }
+
+    private static void requireEnd(JsonReader reader) throws IOException {
+        if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("Unexpected data after JSON value");
+    }
+
+    private static void addCharm(ModelTexture pair, Set<ResourceLocation> textures,
+                                 Map<ResourceLocation, Set<ResourceLocation>> models,
+                                 Set<ResourceLocation> charms) {
+        if (pair == null) return;
+        ResourceLocation model = pair.model();
+        ResourceLocation texture = pair.texture();
         if (model == null || texture == null || "minecraft".equals(texture.getNamespace())) return;
 
         ResourceLocation file = TEXTURES.idToFile(texture);
@@ -147,13 +326,12 @@ final class MeshTextureIndex {
         charms.add(TEXTURES.idToFile(texture.withSuffix("_s")));
     }
 
-    private static void addModel(JsonElement element, Set<ResourceLocation> textures,
+    private static void addModel(ModelTexture pair, Set<ResourceLocation> textures,
                                  Map<ResourceLocation, Set<ResourceLocation>> models) {
-        if (element == null || !element.isJsonObject()) return;
-        JsonObject model = element.getAsJsonObject();
-        ResourceLocation modelId = id(model.get("model"));
+        if (pair == null) return;
+        ResourceLocation modelId = pair.model();
         if (modelId == null) return;
-        ResourceLocation texture = id(model.get("texture"));
+        ResourceLocation texture = pair.texture();
         if (texture == null || "minecraft".equals(texture.getNamespace())) return;
         ResourceLocation file = TEXTURES.idToFile(texture);
         String path = file.getPath();
