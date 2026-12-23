@@ -51,13 +51,17 @@ public final class TextureStreaming {
     public static void forget(AbstractTexture texture) {
         if (!RenderSystem.isOnRenderThread()) return;
         AsyncTextures.cancel(texture);
+        untrack(texture);
+        COLD.remove(texture);
+        COPIES.take(texture);
+    }
+
+    private static void untrack(AbstractTexture texture) {
         Entry old = LIVE.remove(texture);
         if (old != null) {
             BY_ID.remove(old.id, old);
             BUDGET.remove(old);
         }
-        COLD.remove(texture);
-        COPIES.take(texture);
     }
 
     static void uploaded(AbstractTexture texture, ResourceLocation id, long bytes) {
@@ -68,7 +72,13 @@ public final class TextureStreaming {
             LIVE.put(texture, e);
             BY_ID.put(e.id, e);
         }
-        // A preview and its final image share an ID. Keep Oculus' existing material accounting.
+        updateSize(texture, bytes);
+    }
+
+    static void updateSize(AbstractTexture texture, long bytes) {
+        Entry e = LIVE.get(texture);
+        if (e == null) return;
+        // A preview and its final image share an ID. Keep the shader holder's material accounting.
         e.bytes = bytes;
         BUDGET.record(e, bytes + e.maps, e.lastFrame);
     }
@@ -118,6 +128,10 @@ public final class TextureStreaming {
             long bytes = 0;
             for (int map : new int[]{normal, specular}) {
                 if (map <= 0 || !glIsTexture(map)) continue;
+                // Standalone charm materials are budgeted individually until Iris/Oculus claims them.
+                // Drop only the independent charge, keeping any in-flight transfer alive.
+                Entry standalone = BY_ID.get(map);
+                if (standalone != null && standalone != e) untrack(standalone.texture);
                 long planned = AsyncTextures.pendingBytes(map);
                 if (planned > 0) {
                     bytes += planned;
@@ -153,7 +167,7 @@ public final class TextureStreaming {
             return;
         }
         var copy = expired ? null : COPIES.take(e.texture);
-        // The release hook removes the live record. Oculus owns and closes the attached PBR pair.
+        // The release hook removes the live record. The shader mod owns and closes the attached PBR pair.
         e.texture.releaseId();
         COLD.add(e.texture);
         if (copy != null) COPIES.put(e.texture, copy, e.lastUse, hostLimit());

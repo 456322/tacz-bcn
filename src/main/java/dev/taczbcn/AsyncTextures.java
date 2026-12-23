@@ -9,7 +9,6 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.SimpleTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraftforge.fml.ModList;
 import org.lwjgl.opengl.GL;
 import org.slf4j.Logger;
 
@@ -104,7 +103,7 @@ public final class AsyncTextures {
         boolean model = PackTextures.isCandidate(id);
         boolean material = path.endsWith("_n.png") || path.endsWith("_s.png");
         if (material) {
-            var base = new ResourceLocation(id.getNamespace(), path.substring(0, path.length() - 6) + ".png");
+            var base = id.withPath(path.substring(0, path.length() - 6) + ".png");
             if (!PackTextures.isCandidate(base)) return false;
         } else if (!model && !hud && !TexturePolicy.streamOnly(path)) return false;
         var resource = manager.getResource(id).orElse(null);
@@ -121,7 +120,7 @@ public final class AsyncTextures {
             var source = new TexturePreparation(id, manager, plan, hud, compress,
                     TaczBcn.PREFER_BC7.get() && BcnUpload.supportsBc7(),
                     GL.getCapabilities().GL_EXT_texture_compression_s3tc,
-                    ModList.get().isLoaded("acceleratedrendering"), TaczBcn.PIXEL_PERCENT.get(), TaczBcn.FACE_PIXELS.get());
+                    Platform.isLoaded("acceleratedrendering"), TaczBcn.PIXEL_PERCENT.get(), TaczBcn.FACE_PIXELS.get());
             return schedule(new Job(texture, id, material, source, null));
         } catch (IOException | RuntimeException | LinkageError failure) {
             LOG.debug("Using vanilla loading for {}", id, failure);
@@ -153,7 +152,9 @@ public final class AsyncTextures {
         }
         CURRENT.put(job.texture, job);
         IDS.put(job.target, job);
-        if (!job.material) TextureStreaming.uploaded(job.texture, job.id, existing ? job.reservation() : 4);
+        if (!job.material || MeshTextureIndex.isCharm(job.id)) {
+            TextureStreaming.uploaded(job.texture, job.id, existing ? job.reservation() : 4);
+        }
         if (job.cached != null || !job.material) WAITING.addFirst(job);
         else WAITING.addLast(job);
         return true;
@@ -234,7 +235,8 @@ public final class AsyncTextures {
     }
 
     private static void complete(Job job, Blocks image, boolean preview) {
-        if (!job.material) TextureStreaming.uploaded(job.texture, job.id, image.data().length);
+        // A material may already have been transferred to its shader holder.
+        TextureStreaming.updateSize(job.texture, image.data().length);
         if (preview) return;
         CURRENT.remove(job.texture);
         IDS.remove(job.target, job);

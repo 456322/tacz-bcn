@@ -9,7 +9,7 @@ displayName="TaCZ BCn"
 displayURL="https://github.com/456322/tacz-bcn"
 authors="456322"
 displayTest="IGNORE_ALL_VERSION"
-description='''Streams TaCZ textures within a configurable memory budget. Compresses large textures with BC7 or BC1/BC3, filters the blocks atlas and releases idle PBR maps and scope buffers.'''
+description='''Streams TaCZ and TaCZ Charms textures within a configurable memory budget. Compresses large textures with BC7 or BC1/BC3, filters the blocks atlas and releases idle PBR maps and scope buffers.'''
 
 [[dependencies.taczbcn]]
 modId="forge"

@@ -7,14 +7,16 @@ import net.minecraft.resources.ResourceLocation;
 
 import java.lang.reflect.Method;
 
-/** Oculus is optional. Resolve its public API on first use, never on a cache hit. */
+/** Iris and Oculus are optional. Resolve their public API on first use, never on a cache hit. */
 public final class PbrResidency {
+    public static final String MANAGER = Platform.PBR_MANAGER;
+
     public interface TextureSource {
         ResourceLocation taczbcn$location();
     }
 
     private static final MaterialCache CACHE = new MaterialCache();
-    private static Oculus api;
+    private static ShaderApi api;
     private static boolean unavailable;
 
     private PbrResidency() {}
@@ -24,7 +26,7 @@ public final class PbrResidency {
         try {
             if (api == null || api.manager != manager) {
                 CACHE.clear();
-                api = new Oculus(manager);
+                api = new ShaderApi(manager);
             }
             TextureStreaming.materialUsed(id);
             CACHE.used(api, id, holder, System.nanoTime());
@@ -73,19 +75,19 @@ public final class PbrResidency {
         unavailable = true;
         CACHE.clear();
         api = null;
-        LogUtils.getLogger().warn("TaCZ BCn PBR cleanup disabled for this Oculus version", e);
+        LogUtils.getLogger().warn("TaCZ BCn PBR cleanup disabled for this Iris/Oculus version", e);
     }
 
-    private static final class Oculus implements MaterialCache.Backend {
+    private static final class ShaderApi implements MaterialCache.Backend {
         private static final String IRIS = "net.irisshaders.iris.";
         final Object manager, tracker;
         final Method getTexture, getHolder, delete, normal, specular;
         final Method getManager, getPipeline, currentNormal, currentSpecular;
 
-        Oculus(Object manager) throws ReflectiveOperationException {
+        ShaderApi(Object manager) throws ReflectiveOperationException {
             this.manager = manager;
             ClassLoader loader = manager.getClass().getClassLoader();
-            Class<?> tracking = loader.loadClass(IRIS + "texture.TextureTracker");
+            Class<?> tracking = loader.loadClass(Platform.TEXTURE_TRACKER);
             tracker = tracking.getField("INSTANCE").get(null);
             getTexture = tracking.getMethod("getTexture", int.class);
             getHolder = manager.getClass().getMethod("getHolder", int.class);
@@ -124,7 +126,7 @@ public final class PbrResidency {
 
         @Override
         public void release(int base) throws ReflectiveOperationException {
-            // Oculus removes only this holder, closes its real maps and preserves its fallback maps.
+            // The shader mod removes only this holder, closes its real maps and preserves its fallback maps.
             // The next getOrLoadHolder(base) reloads the original PNGs, with all four channels.
             delete.invoke(manager, base);
         }

@@ -6,7 +6,6 @@ import com.mojang.logging.LogUtils;
 import dev.taczbcn.mixin.NativeImageAccessor;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraftforge.fml.ModList;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
@@ -30,7 +29,8 @@ public final class TextureCompression {
         boolean hud = TexturePolicy.isHudTexture(path);
         boolean model = PackTextures.isCandidate(id);
         if (!TaczBcn.CONFIG.isLoaded() || !TaczBcn.ENABLED.get()
-                || (!hud && !model && !TexturePolicy.streamOnly(path)) || !PackTextures.isGunPack(id)) return false;
+                || (!hud && !model && !TexturePolicy.streamOnly(path) && !MeshTextureIndex.isCharm(id))
+                || !PackTextures.isGunPack(id)) return false;
         int w = image.getWidth(), h = image.getHeight();
         long bytes = 4L * w * h;
         if (!AsyncTextures.vanillaFallback() && (model || (hud && TaczBcn.COMPRESS_HUD.get())) && image.format() == NativeImage.Format.RGBA
@@ -55,7 +55,7 @@ public final class TextureCompression {
         if (TaczBcn.PREFER_BC7.get() && BcnUpload.supportsBc7()) {
             try {
                 int bytes = BcnUpload.uploadBc7(rgba, w, h, blur, clamp);
-                if (!ModList.get().isLoaded("acceleratedrendering") || BcnUpload.preservesMask(rgba)) {
+                if (!Platform.isLoaded("acceleratedrendering") || BcnUpload.preservesMask(rgba)) {
                     return accepted(texture, id, w, h, blur, clamp, "BC7", GL_COMPRESSED_RGBA_BPTC_UNORM, bytes);
                 }
                 if (TaczBcn.LOG_TEXTURES.get()) LOGGER.info("TaCZ BCn protecting alpha mask for {}", id);

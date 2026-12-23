@@ -182,7 +182,7 @@ public final class TextureGpuCheck {
                     raw += originalBytes;
                     boolean compress = TexturePolicy.compressible(w[0], h[0], TexturePolicy.DEFAULT_MIN_PIXELS);
                     if (compress) {
-                        var id = new ResourceLocation("tacz", name);
+                        var id = ResourceLocation.tryBuild("tacz", name);
                         for (var model : models.getOrDefault(id, Set.of())) {
                             Path path = assets.resolve("geo_models").resolve(model.getPath() + ".json");
                             if (!Files.isRegularFile(path)) continue;

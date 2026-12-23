@@ -8,12 +8,11 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Observe actual sampler requests, including hits in Oculus' own lazy cache. */
+/** Observe sampler requests, including cache hits in Iris or Oculus. */
 @Pseudo
-@Mixin(targets = "net.irisshaders.iris.texture.pbr.PBRTextureManager", remap = false)
-abstract class OculusPbrMixin {
-    @Inject(method = "getOrLoadHolder(I)Lnet/irisshaders/iris/texture/pbr/PBRTextureHolder;",
-            at = @At("RETURN"), require = 0)
+@Mixin(targets = PbrResidency.MANAGER, remap = false)
+abstract class PbrTextureMixin {
+    @Inject(method = "getOrLoadHolder", at = @At("RETURN"), require = 0)
     private void taczbcn$used(int base, CallbackInfoReturnable<Object> cir) {
         PbrResidency.used(this, base, cir.getReturnValue());
     }

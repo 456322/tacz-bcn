@@ -4,7 +4,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraftforge.fml.ModList;
 
 import java.util.function.Supplier;
 
@@ -24,10 +23,10 @@ final class PackTextures {
     }
 
     static boolean isGunPack(ResourceLocation id, Supplier<String> source) {
-        return "tacz".equals(id.getNamespace()) || SOURCE.equals(source.get());
+        return "tacz".equals(id.getNamespace()) || MeshTextureIndex.isCharm(id) || SOURCE.equals(source.get());
     }
 
     static void reload(ResourceManager resources) {
-        MeshTextureIndex.reload(resources, ModList.get().isLoaded("taczmeshloader"));
+        MeshTextureIndex.reload(resources, Platform.isLoaded("taczmeshloader"));
     }
 }

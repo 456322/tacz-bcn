@@ -9,7 +9,7 @@
     "TextureAccessMixin",
     "NativeImageAccessor",
     "SimpleTextureMixin",
-    "OculusPbrMixin",
+    "PbrTextureMixin",
     "ScopeLensMixin",
     "ScopeThermalMixin",
     "DirectoryListerAccessor",

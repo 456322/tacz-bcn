@@ -1,5 +1,36 @@
 # TaCZ BCn 验证记录
 
+## 0.7.0 的挂件与光影测试
+
+两套隔离客户端使用同一台 RTX 4070 Laptop。NeoForge 版使用 Java 21，Forge 版使用 Java 17。两个构建各通过 50 项单元测试和 `verifyGpu`。本次 NeoForge 编译使用安装器生成的 21.1.219 客户端类路径，常规 ModDevGradle 入口另行检查了任务配置。
+
+| 客户端 | TaCZ 和挂件 | 同时加载的渲染模组 |
+| --- | --- | --- |
+| 1.21.1 NeoForge 21.1.219 | TaCZ 1.2.0-hotfix2、NeoForge 版 TaCZ Charms 1.1.1 | Mesh Loader 0.3.0、Iris 1.8.12、Sodium 0.6.13 |
+| 1.20.1 Forge 47.3.27 | TaCZ 1.1.8-hotfix2、Forge 版 TaCZ Charms 1.1.1 | Mesh Loader 0.1.8、Accelerated Rendering 1.0.18-alpha、Oculus 1.8.0、Embeddium 0.3.31 |
+
+### 19 张原图
+
+对比两份挂件包，19 份定义、19 个模型、19 张 PNG 和一份物品模型内容一致。测试在客户端资源加载完成后调用挂件本身的 `CharmRenderer.renderItem`，检查每个模型是否提交绘制，再用 `glGetTexImage` 读回底图，与 PNG 解码后的 RGBA 逐字节比较。
+
+| 阶段 | 两版客户端的结果 |
+| --- | --- |
+| 首次以 GUI 上下文绘制 | 19 个模型提交绘制，19 张贴图完全一致 |
+| 闲置回收后以掉落物上下文绘制 | 19 个旧纹理 ID 均已释放，重新请求后 19 张贴图完全一致 |
+| 重载资源后再次绘制 | 19 个模型提交绘制，19 张贴图完全一致 |
+
+底图第 0 级合计 1,311,744 字节，约 1.25 MiB。这批贴图最大 256 × 256，全都保留原图。闲置测试临时把回收时间缩短到 2 秒。另一次 NeoForge 测试把独立贴图预算调到 1 MiB，确认 19 张底图也会因超预算被回收，重新绘制时能恢复。发行版仍默认 512 MiB 和 300 秒。
+
+### 高清挂件和 PBR
+
+另建一个测试资源包，使用自定义命名空间和 `textures/skins/` 目录。2K 测试底图的六个面都是大面，BC7 占用 4 MiB，原 RGBA8 占用 16 MiB。另一张 1K 图的六个 UV 面都小于 96 像素，保留 RGBA8。没有被挂件定义引用的同目录 PNG 仍由游戏加载。TaCZ 默认 Glock 17 的小面计数为 1,458 / 1,569，保留原图。
+
+在主菜单创建 Complementary Unbound r5.8.1 的主世界管线，启用 labPBR，模拟世界渲染状态并调用光影的贴图绑定方法。核对 Iris 和 Oculus 实际选用的法线与高光纹理 ID，读回两张 1K 贴图，分别与源 RGBA 比较。两张图均未压缩，显存预算中合计 8 MiB，计入底图后不再独立计费。NeoForge 关闭异步上传后重复测试也通过。上述检查覆盖渲染接口和显卡数据，没有在世界中逐个测试挂件摆动与碰撞。
+
+### 已知版本限制
+
+Forge 版 `tacz_charms-1.1.1.jar` 的 `BedrockPartMixin` 在不带 `MultiBufferSource` 参数的 `render` 方法中查找变换调用。Forge TaCZ 1.2.0-hotfix2 已将该调用移到另一个重载，导致挂件注入检查失败。测试通过的 Forge 挂件组合使用 TaCZ 1.1.8-hotfix2。NeoForge 版挂件可以搭配 NeoForge TaCZ 1.2.0-hotfix2。
+
 ## 0.6.0 的实测结果
 
 ### 默认枪包逐张加载后的占用

@@ -2,20 +2,28 @@ package dev.taczbcn;
 
 import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.nio.file.Files;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.Assert.*;
 
 public class MeshTextureIndexTest {
+    @Rule public TemporaryFolder temporary = new TemporaryFolder();
+
     @Test
     public void onlyIndexesTaCZDisplaysAndExternalGunPacks() {
-        ResourceLocation display = new ResourceLocation("external:display/guns/test.json");
+        ResourceLocation display = id("external:display/guns/test.json");
         assertTrue(PackTextures.isGunPack(display, () -> "tacz_resources"));
         assertFalse(PackTextures.isGunPack(display, () -> "other_mod"));
-        assertTrue(PackTextures.isGunPack(new ResourceLocation("tacz:display/guns/test.json"), () -> "overrides"));
+        assertTrue(PackTextures.isGunPack(id("tacz:display/guns/test.json"), () -> "overrides"));
     }
 
     @Test
@@ -44,10 +52,10 @@ public class MeshTextureIndexTest {
                   "muzzle_flash": {"model": "pack:flash", "texture": "pack:skins/flash"}
                 }
                 """), indexed);
-        assertEquals(Set.of(new ResourceLocation("pack:textures/skins/base.png"),
-                new ResourceLocation("pack:textures/skins/low.png"),
-                new ResourceLocation("pack:textures/casing/brass.png"),
-                new ResourceLocation("pack:textures/projectiles/round.png")), indexed);
+        assertEquals(Set.of(id("pack:textures/skins/base.png"),
+                id("pack:textures/skins/low.png"),
+                id("pack:textures/casing/brass.png"),
+                id("pack:textures/projectiles/round.png")), indexed);
     }
 
     @Test
@@ -63,5 +71,92 @@ public class MeshTextureIndexTest {
                 {"texture":"pack:other", "entity":{"model": {}, "texture": 3}}
                 """), indexed);
         assertTrue(indexed.isEmpty());
+    }
+
+    @Test
+    public void indexesCharmDefinitionTextureAndItsBedrockModel() {
+        Set<ResourceLocation> indexed = new HashSet<>();
+        Set<ResourceLocation> charms = new HashSet<>();
+        var models = new java.util.HashMap<ResourceLocation, Set<ResourceLocation>>();
+        MeshTextureIndex.collectCharm(JsonParser.parseString("""
+                {"model":"custom_pack:charm/fox", "texture":"custom_pack:skins/fox"}
+                """), indexed, models, charms);
+
+        ResourceLocation texture = id("custom_pack:textures/skins/fox.png");
+        ResourceLocation model = id("custom_pack:charm/fox");
+        assertEquals(Set.of(texture), indexed);
+        assertEquals(Set.of(model), models.get(texture));
+        assertTrue(charms.contains(texture));
+        assertTrue(charms.contains(id("custom_pack:textures/skins/fox_n.png")));
+        assertTrue(charms.contains(id("custom_pack:textures/skins/fox_s.png")));
+        assertEquals(Set.of(texture), models.keySet());
+    }
+
+    @Test
+    public void doesNotTreatUiMaterialOrMinecraftTexturesAsCharmColorMaps() {
+        Set<ResourceLocation> indexed = new HashSet<>();
+        Set<ResourceLocation> charms = new HashSet<>();
+        var models = new java.util.HashMap<ResourceLocation, Set<ResourceLocation>>();
+        for (String texture : new String[]{"custom_pack:skins/fox_n", "custom_pack:skins/fox_s",
+                "custom_pack:skins/fox_e", "custom_pack:gui/fox", "minecraft:entity/pig/pig"}) {
+            MeshTextureIndex.collectCharm(JsonParser.parseString("""
+                    {"model":"custom_pack:charm/fox", "texture":"%s"}
+                    """.formatted(texture)), indexed, models, charms);
+        }
+
+        assertTrue(indexed.isEmpty());
+        assertTrue(models.isEmpty());
+        assertTrue(charms.isEmpty());
+    }
+
+    @Test
+    public void publishesCharmTextureRolesAndClearsThemOnReload() throws Exception {
+        assertTrue(MeshTextureIndex.isCharmDefinition("tacz_charms/charms/fox.json"));
+        assertTrue(MeshTextureIndex.isCharmDefinition("tacz_charms/charms/custom/fox.json"));
+        assertFalse(MeshTextureIndex.isCharmDefinition("tacz_charms/other/fox.json"));
+        assertFalse(MeshTextureIndex.isCharmDefinition("tacz_charms/charms/fox.png"));
+
+        ResourceLocation texture = id("custom_pack:textures/skins/fox.png");
+        ResourceLocation normal = id("custom_pack:textures/skins/fox_n.png");
+        ResourceLocation specular = id("custom_pack:textures/skins/fox_s.png");
+        var root = temporary.newFolder().toPath();
+        var json = root.resolve("assets/charms_pack/tacz_charms/charms/animal.json");
+        var model = root.resolve("assets/custom_pack/geo_models/charms/fox_shape.json");
+        Files.createDirectories(json.getParent());
+        Files.createDirectories(model.getParent());
+        Files.writeString(json, """
+                {"texture":"custom_pack:skins/fox","model":"custom_pack:charms/fox_shape"}
+                """);
+        Files.writeString(model, """
+                {"minecraft:geometry":[{"description":{"texture_width":1024,"texture_height":1024},
+                  "bones":[{"cubes":[{"size":[2,2,2],"uv":[0,0]}]}]}]}
+                """);
+        try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
+                List.of(TestResources.pack("file/charms", root)))) {
+            MeshTextureIndex.reload(resources, false);
+            assertTrue(PackTextures.isCandidate(texture));
+            assertTrue(MeshTextureIndex.pixelArt(texture, 1024, 1024, 80, 96));
+            assertFalse(MeshTextureIndex.pixelArt(texture, 8192, 8192, 80, 96));
+            assertFalse(PackTextures.isCandidate(normal));
+            assertFalse(PackTextures.isCandidate(specular));
+            for (var file : List.of(texture, normal, specular)) {
+                assertTrue(PackTextures.isGunPack(file, () -> "file/override"));
+            }
+            assertFalse(PackTextures.isGunPack(id("custom_pack:textures/skins/other.png"), () -> "file/override"));
+
+            Files.delete(json);
+            MeshTextureIndex.reload(resources, false);
+            assertFalse(PackTextures.isCandidate(texture));
+            assertFalse(MeshTextureIndex.pixelArt(texture, 1024, 1024, 80, 96));
+            for (var file : List.of(texture, normal, specular)) {
+                assertFalse(PackTextures.isGunPack(file, () -> "file/override"));
+            }
+        }
+    }
+
+    private static ResourceLocation id(String name) {
+        ResourceLocation id = ResourceLocation.tryParse(name);
+        assertNotNull(id);
+        return id;
     }
 }

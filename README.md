@@ -1,6 +1,6 @@
 # TaCZ BCn
 
-[下载 0.6.0](https://github.com/456322/tacz-bcn/releases/latest) · Minecraft 1.20.1 · Forge 47.x · 仅客户端
+[下载 0.7.0](https://github.com/456322/tacz-bcn/releases/tag/v0.7.0) · 1.21.1 NeoForge / 1.20.1 Forge · 仅客户端
 
 装上大枪包后，还没拿出枪，显存就多占了 1 GiB。我们在 Halo 枪包里找到了一个原因。TaCZ 单独加载工作台等方块的贴图，Minecraft 又把它们拼进了方块图集。光是这张图集，连同缩小后的各级贴图就有 1,364 MiB。
 
@@ -8,16 +8,33 @@ TaCZ BCn 让这些独立贴图不再重复进入图集。在同一套客户端�
 
 ## 安装
 
-把 `tacz-bcn-forge-1.20.1-0.6.0.jar` 放进装有 TaCZ 的客户端 `mods` 目录。升级时移出旧版，只保留一份，重启游戏即可。服务器无需安装。
+按客户端版本选一个文件，和对应的 TaCZ 一起放进 `mods`。升级时移出旧版，再重启游戏。服务器无需安装。
 
-| 实测组合 | 说明 |
+| Minecraft | 加载器 | 下载 | 实测 TaCZ |
+| --- | --- | --- | --- |
+| 1.21.1 | NeoForge 21.1.x | [NeoForge 版](https://github.com/456322/tacz-bcn/releases/download/v0.7.0/tacz-bcn-neoforge-1.21.1-0.7.0.jar) | [1.2.0-hotfix2](https://modrinth.com/mod/timeless-and-classics-zero/version/ynVt8gti) |
+| 1.20.1 | Forge 47.x | [Forge 版](https://github.com/456322/tacz-bcn/releases/download/v0.7.0/tacz-bcn-forge-1.20.1-0.7.0.jar) | 1.1.8-hotfix2、1.2.0-hotfix2 |
+
+### TaCZ Charms 挂件
+
+装了 TaCZ Charms 后，挂件和枪械共用同一份显存预算。Charms 1.1.1 自带 19 张底图，最大 256 × 256，全部保留原色。它们加起来约 1.25 MiB，闲置后可以回收。换上高清挂件包时，模组会按实际模型的 UV 判断是否适合压缩。
+
+挂件包作者可以在 `assets/<命名空间>/tacz_charms/charms/*.json` 中用 `model` 和 `texture` 指定模型与底图。两者可以不同名，也可以来自不同的命名空间。改完资源包按 F3+T 就能刷新对应关系。
+
+**挂件本体也要选对版本。** 1.21.1 需要 NeoForge 版 Charms。Forge 的 `tacz_charms-1.1.1.jar` 可搭配 TaCZ 1.1.8-hotfix2，和 Forge TaCZ 1.2.0-hotfix2 同装时会在挂件自身的 `BedrockPartMixin` 处启动失败。
+
+### 其他模组
+
+NeoForge 21.1.219 实测搭配 [Mesh Loader 0.3.0](https://modrinth.com/mod/tacz-mesh-loader/version/br1MuS1v)、[Iris 1.8.12](https://modrinth.com/mod/iris/version/t3ruzodq) 和 [Sodium 0.6.13](https://modrinth.com/mod/sodium/version/Pb3OXVqC)。光影使用 Complementary Unbound r5.8.1 的 labPBR 模式。
+
+| Forge 1.20.1 实测组合 | 说明 |
 | --- | --- |
 | [TaCZ 1.1.8-hotfix2](https://modrinth.com/mod/timeless-and-classics-zero/version/AzCBJlex) | 如需 Mesh Loader，搭配 [0.1.8](https://modrinth.com/mod/tacz-mesh-loader/version/PGQI9VTN) |
 | [TaCZ 1.2.0-hotfix2](https://modrinth.com/mod/timeless-and-classics-zero/version/AZ6eoM0j) | 如需 Mesh Loader，搭配 [0.3.0](https://modrinth.com/mod/tacz-mesh-loader/version/qUJpc38c) |
 | [Accelerated Rendering 1.0.18-alpha](https://www.curseforge.com/minecraft/mc-mods/accelerated-rendering/files/10462363) | 检查 BC7 压缩前后的透明像素，避免加速渲染误判可见面 |
 | Oculus 1.8.0、Embeddium 0.3.31 | 用 Complementary Unbound r5.8.1 的 labPBR 模式验证，法线和高光保留原图 |
 
-快速渲染、Mesh Loader 和光影都可选。OptiFine 尚未测试。
+挂件、快速渲染、Mesh Loader 和光影都可选。快速渲染的实测范围是 Forge 1.20.1。OptiFine 尚未测试。
 
 ## 哪些图会被压缩
 
@@ -25,7 +42,7 @@ TaCZ BCn 让这些独立贴图不再重复进入图集。在同一套客户端�
 - **最长边达到 1024 像素**时，先看模型的每个面在实际贴图上占多少像素。超过 80% 的面各自占用不到 96 个像素，就保留整张底图。Glock 17 的底图虽然有 1024 × 1024 像素，1,569 个面里有 1,458 个小面，占 92.9%。这张图会保留原色。
 - 其余符合条件的模型底图和枪械 HUD 优先用 BC7。驱动不支持或压缩结果不满足快速渲染的透明度要求时，依图片类型回退到 BC1、BC3 或原图。法线、高光和自发光贴图不做有损压缩。
 
-无论是否压缩，受管贴图都按需加载。默认预算为 **512 MiB**，可用 `textureBudgetMiB` 调整。预算包括独立模型贴图、枪械 HUD 等，以及能识别的 Oculus 配套材质。超出预算时先释放最近没用过的贴图。即使没超预算，闲置 **5 分钟**也会释放。正在绘制的贴图可以暂时超过预算。方块图集、瞄具缓冲、光影场景和其他模组的显存另计。
+无论是否压缩，受管贴图都按需加载。默认预算为 **512 MiB**，可用 `textureBudgetMiB` 调整。预算包括独立模型贴图、挂件、枪械 HUD，以及能识别的 Iris 或 Oculus 配套材质。超出预算时先释放最近没用过的贴图。即使没超预算，闲置 **5 分钟**也会释放。正在绘制的贴图可以暂时超过预算。方块图集、瞄具缓冲、光影场景和其他模组的显存另计。
 
 ## 一张贴图能省多少
 
@@ -78,11 +95,17 @@ BC7、BC3、BC1 都有损。后台压缩的结果可以缓存在系统内存中�
 
 ## 构建
 
-使用 JDK 17 和仓库里的 Gradle Wrapper。运行 `.\gradlew.bat build`，成品在 `build/libs/`。Linux 和 macOS 使用 `./gradlew build`。
+在仓库根目录运行 Gradle Wrapper。Linux 和 macOS 把 `.\gradlew.bat` 换成 `./gradlew`。
+
+| 目标 | JDK | 构建命令 | 产物目录 |
+| --- | --- | --- | --- |
+| 1.21.1 NeoForge | 21 | `.\gradlew.bat -p neoforge build` | `neoforge/build/libs/` |
+| 1.20.1 Forge | 17 | `.\gradlew.bat build` | `build/libs/` |
 
 可选的 GPU 检查需要图形桌面和本地 TaCZ 默认枪包。把参数改为你的实际路径。
 
 ```powershell
+.\gradlew.bat -p neoforge verifyGpu -PtaczAssets="D:/path/to/tacz_default_gun/assets/tacz"
 .\gradlew.bat verifyGpu -PtaczAssets="D:/path/to/tacz_default_gun/assets/tacz"
 ```
 

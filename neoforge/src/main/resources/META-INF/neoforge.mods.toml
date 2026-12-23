@@ -1,0 +1,35 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="taczbcn"
+version="${file.jarVersion}"
+displayName="TaCZ BCn"
+displayURL="https://github.com/456322/tacz-bcn"
+authors="456322"
+description='''Streams TaCZ and TaCZ Charms textures within a configurable GPU memory budget. Compresses eligible large color maps, trims the blocks atlas and releases idle PBR maps and scope buffers.'''
+
+[[mixins]]
+config="taczbcn.mixins.json"
+
+[[dependencies.taczbcn]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.0,21.2)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.taczbcn]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.taczbcn]]
+modId="tacz"
+type="required"
+versionRange="[1.2.0,2)"
+ordering="AFTER"
+side="CLIENT"
