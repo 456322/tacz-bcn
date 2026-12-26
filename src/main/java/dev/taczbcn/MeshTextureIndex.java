@@ -28,7 +28,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
-/** Resolve standalone TaCZ, Mesh Loader and Charms textures to their Bedrock models. */
+/** Resolve standalone TaCZ, Mesh Loader, Charms and LR Tactical textures to their Bedrock models. */
 final class MeshTextureIndex {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final FileToIdConverter TEXTURES = new FileToIdConverter("textures", ".png");
@@ -50,7 +50,7 @@ final class MeshTextureIndex {
     private static long reloadGeneration;
     private record Key(ResourceLocation texture, int width, int height, int percent, int facePixels) {}
     private record ModelKey(ResourceLocation model, int width, int height, int facePixels) {}
-    private record Index(Set<ResourceLocation> additional, Set<ResourceLocation> charms,
+    private record Index(Set<ResourceLocation> additional, Set<ResourceLocation> addonTextures,
                          Map<ResourceLocation, Set<ResourceLocation>> models, ResourceManager resources,
                          Map<Key, Boolean> results, Map<ModelKey, Optional<PixelArt.Counts>> geometry,
                          Map<ResourceLocation, Boolean> gunPacks) {}
@@ -61,12 +61,12 @@ final class MeshTextureIndex {
 
     private static final class Collected {
         final Set<ResourceLocation> textures = new HashSet<>();
-        final Set<ResourceLocation> charms = new HashSet<>();
+        final Set<ResourceLocation> addonTextures = new HashSet<>();
         final Map<ResourceLocation, Set<ResourceLocation>> models = new HashMap<>();
 
         void merge(Collected other) {
             textures.addAll(other.textures);
-            charms.addAll(other.charms);
+            addonTextures.addAll(other.addonTextures);
             other.models.forEach((texture, ids) -> models.computeIfAbsent(texture, ignored -> new HashSet<>()).addAll(ids));
         }
     }
@@ -77,21 +77,21 @@ final class MeshTextureIndex {
         return current.additional.contains(id);
     }
 
-    /** True for a charm's declared color texture and its paired normal/specular maps. */
-    static boolean isCharm(ResourceLocation file) {
-        return current.charms.contains(file);
+    /** True for an add-on's declared color texture and its paired normal/specular maps. */
+    static boolean isAddonTexture(ResourceLocation file) {
+        return current.addonTextures.contains(file);
     }
 
     /** Cache pack ownership once per resource generation for repeated texture upload checks. */
     static boolean isGunPackCached(ResourceLocation id, Supplier<String> source) {
         Index index = current;
-        if ("tacz".equals(id.getNamespace()) || index.charms.contains(id)) return true;
+        if ("tacz".equals(id.getNamespace()) || index.addonTextures.contains(id)) return true;
         return index.gunPacks.computeIfAbsent(id, unused -> PackTextures.SOURCE.equals(source.get()));
     }
 
     /** Source checks supplied by the active reload must always use that reload's resource directly. */
     static boolean isGunPack(ResourceLocation id, Supplier<String> source) {
-        return "tacz".equals(id.getNamespace()) || isCharm(id) || PackTextures.SOURCE.equals(source.get());
+        return "tacz".equals(id.getNamespace()) || isAddonTexture(id) || PackTextures.SOURCE.equals(source.get());
     }
 
     static boolean pixelArt(ResourceLocation id, int width, int height) {
@@ -128,17 +128,21 @@ final class MeshTextureIndex {
     }
 
     // Publish the complete set before TextureManager re-uploads any previously loaded texture.
-    static void reload(ResourceManager resources, boolean meshLoader) {
+    static void reload(ResourceManager resources, boolean meshLoader, boolean tactical) {
         long generation;
         synchronized (RELOAD_LOCK) {
             generation = ++reloadGeneration;
         }
 
         Collected collected = scanEntries(new ArrayList<>(resources.listResources("display",
-                id -> isDisplay(id.getPath())).entrySet()), MeshTextureIndex::scanDisplay);
-        if (!meshLoader) collected.textures.removeIf(id -> !id.getPath().startsWith("textures/block/uv/"));
+                id -> isDisplay(id.getPath()) || tactical && isTacticalDisplay(id)).entrySet()), (entry, result) -> {
+            if (tactical && isTacticalDisplay(entry.getKey())) scanAddon(entry, result);
+            else scanDisplay(entry, result);
+        });
+        if (!meshLoader) collected.textures.removeIf(id -> !collected.addonTextures.contains(id)
+                && !id.getPath().startsWith("textures/block/uv/"));
         collected.merge(scanEntries(new ArrayList<>(resources.listResources("tacz_charms/charms",
-                id -> isCharmDefinition(id.getPath())).entrySet()), MeshTextureIndex::scanCharm));
+                id -> isCharmDefinition(id.getPath())).entrySet()), MeshTextureIndex::scanAddon));
         if (publish(generation, collected, resources)) {
             LOGGER.debug("Indexed {} additional TaCZ model textures", collected.textures.size());
         }
@@ -157,14 +161,14 @@ final class MeshTextureIndex {
         }
     }
 
-    private static void scanCharm(Map.Entry<ResourceLocation, Resource> entry,
+    private static void scanAddon(Map.Entry<ResourceLocation, Resource> entry,
                                   Collected collected) {
         ResourceLocation id = entry.getKey();
         if ("minecraft".equals(id.getNamespace())) return;
         try (Reader reader = entry.getValue().openAsReader()) {
-            collectCharm(reader, collected.textures, collected.models, collected.charms);
+            collectAddon(reader, collected.textures, collected.models, collected.addonTextures);
         } catch (IOException | RuntimeException e) {
-            LOGGER.debug("Skipping TaCZ charm definition {}", id, e);
+            LOGGER.debug("Skipping add-on model definition {}", id, e);
         }
     }
 
@@ -208,7 +212,7 @@ final class MeshTextureIndex {
     private static boolean publish(long generation, Collected collected, ResourceManager resources) {
         Map<ResourceLocation, Set<ResourceLocation>> immutableModels = new HashMap<>();
         collected.models.forEach((texture, ids) -> immutableModels.put(texture, Set.copyOf(ids)));
-        Index replacement = new Index(Set.copyOf(collected.textures), Set.copyOf(collected.charms),
+        Index replacement = new Index(Set.copyOf(collected.textures), Set.copyOf(collected.addonTextures),
                 Map.copyOf(immutableModels), resources, new ConcurrentHashMap<>(), new ConcurrentHashMap<>(),
                 new ConcurrentHashMap<>());
         synchronized (RELOAD_LOCK) {
@@ -220,6 +224,15 @@ final class MeshTextureIndex {
 
     static boolean isCharmDefinition(String path) {
         return path.startsWith("tacz_charms/charms/") && path.endsWith(".json");
+    }
+
+    private static boolean isTacticalDisplay(ResourceLocation id) {
+        String path = id.getPath();
+        if (!path.endsWith(".json")) return false;
+        // These three managers read every namespace. The shield and table use fixed IDs.
+        return path.startsWith("display/melee/") || path.startsWith("display/consumable/")
+                || path.startsWith("display/throwable/") || ("lrtactical".equals(id.getNamespace())
+                && (path.equals("display/shield/flash_shield.json") || path.equals("display/blocks/smith_table.json")));
     }
 
     static boolean isDisplay(String path) {
@@ -261,12 +274,12 @@ final class MeshTextureIndex {
         addModel(entity, textures, models);
     }
 
-    /** Read a charm's model and texture while skipping metadata unrelated to the index. */
-    static void collectCharm(Reader source, Set<ResourceLocation> textures,
+    /** Read an add-on's model and texture while skipping metadata unrelated to the index. */
+    static void collectAddon(Reader source, Set<ResourceLocation> textures,
                              Map<ResourceLocation, Set<ResourceLocation>> models,
-                             Set<ResourceLocation> charms) throws IOException {
+                             Set<ResourceLocation> addonTextures) throws IOException {
         ModelTexture pair = readModelTextureDocument(source);
-        addCharm(pair, textures, models, charms);
+        addAddon(pair, textures, models, addonTextures);
     }
 
     private static ModelTexture readModelTextureDocument(Reader source) throws IOException {
@@ -308,9 +321,9 @@ final class MeshTextureIndex {
         if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("Unexpected data after JSON value");
     }
 
-    private static void addCharm(ModelTexture pair, Set<ResourceLocation> textures,
+    private static void addAddon(ModelTexture pair, Set<ResourceLocation> textures,
                                  Map<ResourceLocation, Set<ResourceLocation>> models,
-                                 Set<ResourceLocation> charms) {
+                                 Set<ResourceLocation> addonTextures) {
         if (pair == null) return;
         ResourceLocation model = pair.model();
         ResourceLocation texture = pair.texture();
@@ -321,9 +334,9 @@ final class MeshTextureIndex {
 
         textures.add(file);
         models.computeIfAbsent(file, ignored -> new HashSet<>()).add(model);
-        charms.add(file);
-        charms.add(TEXTURES.idToFile(texture.withSuffix("_n")));
-        charms.add(TEXTURES.idToFile(texture.withSuffix("_s")));
+        addonTextures.add(file);
+        addonTextures.add(TEXTURES.idToFile(texture.withSuffix("_n")));
+        addonTextures.add(TEXTURES.idToFile(texture.withSuffix("_s")));
     }
 
     private static void addModel(ModelTexture pair, Set<ResourceLocation> textures,

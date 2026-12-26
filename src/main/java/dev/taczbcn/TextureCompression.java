@@ -30,7 +30,7 @@ public final class TextureCompression {
         boolean hud = TexturePolicy.isHudTexture(path);
         boolean model = PackTextures.isCandidate(id);
         if (!TaczBcn.CONFIG.isLoaded() || !TaczBcn.ENABLED.get()
-                || (!hud && !model && !TexturePolicy.streamOnly(path) && !MeshTextureIndex.isCharm(id))
+                || (!hud && !model && !TexturePolicy.streamOnly(path) && !MeshTextureIndex.isAddonTexture(id))
                 || !PackTextures.isGunPack(id)) return false;
         int w = image.getWidth(), h = image.getHeight();
         long bytes = 4L * w * h;

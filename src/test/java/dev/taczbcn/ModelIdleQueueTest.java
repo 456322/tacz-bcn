@@ -13,6 +13,7 @@ public class ModelIdleQueueTest {
     private static final long START = TimeUnit.SECONDS.toNanos(1);
     private final ModelIdleQueue<String> queue = new ModelIdleQueue<>();
     private final Map<String, Object> index = new LinkedHashMap<>();
+    private int refreshes;
     private static final class Display {
         long last = START;
         boolean busy;
@@ -20,13 +21,30 @@ public class ModelIdleQueueTest {
     private final ModelIdleQueue.Access<String> access = new ModelIdleQueue.Access<>() {
         public long lastUsed(Object display) { return ((Display) display).last; }
         public boolean ready(Object display) { return !((Display) display).busy; }
-        public Object cold(String key, Object previous) {
+        public Object cold(String key, Object previous) throws ReflectiveOperationException {
+            if (key.equals("error")) throw new ReflectiveOperationException("test");
             Display fresh = new Display();
             fresh.last = 0;
             if (key.equals("race")) ((Display) previous).last++;
             return fresh;
         }
+        public void afterReplacementBatch() { refreshes++; }
     };
+
+    @Test public void rebindsVariantsOncePerChangedBatchIncludingPartialFailures() throws Exception {
+        long now = START + TIMEOUT;
+        for (String key : new String[]{"master", "variant", "race"}) index.put(key, new Display());
+        assertEquals(2, queue.sweep(index, access, now, TIMEOUT, 2));
+        assertEquals(1, refreshes);
+        assertEquals(0, queue.sweep(index, access, now, TIMEOUT, 2));
+        assertEquals(1, refreshes);
+        index.clear();
+        index.put("master", new Display());
+        index.put("error", new Display());
+        assertThrows(ReflectiveOperationException.class,
+                () -> queue.sweep(index, access, now + START, TIMEOUT, 2));
+        assertEquals(2, refreshes);
+    }
 
     @Test public void expiresOnceAfterFiveMinutesAndLeavesOldSnapshotsIntact() throws Exception {
         Display old = new Display();

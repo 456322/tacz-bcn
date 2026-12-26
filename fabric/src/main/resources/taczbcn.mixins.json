@@ -1,0 +1,23 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.taczbcn.mixin",
+  "plugin": "dev.taczbcn.transform.CubePlugin",
+  "compatibilityLevel": "JAVA_${javaVersion}",
+  "client": [
+    "FabricMinecraftMixin",
+    "CubeBakeMixin",
+    "ZipPackMixin",
+    "GunDisplayMixin",
+    "SharedGeometryBedrockModelMixin",
+    "TextureAccessMixin",
+    "NativeImageAccessor",
+    "SimpleTextureMixin",
+    "PbrTextureMixin",
+    "ScopeLensMixin",
+    "ScopeThermalMixin",
+    "DirectoryListerAccessor",
+    "${atlasMixin}"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

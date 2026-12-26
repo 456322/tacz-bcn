@@ -156,7 +156,7 @@ public final class AsyncTextures {
         }
         CURRENT.put(job.texture, job);
         IDS.put(job.target, job);
-        if (!job.material || MeshTextureIndex.isCharm(job.id)) {
+        if (!job.material || MeshTextureIndex.isAddonTexture(job.id)) {
             TextureStreaming.uploaded(job.texture, job.id, existing ? job.reservation() : 4);
         }
         if (job.cached != null || !job.material) WAITING.addFirst(job);

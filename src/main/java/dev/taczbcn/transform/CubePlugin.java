@@ -21,11 +21,18 @@ public final class CubePlugin implements IMixinConfigPlugin {
     private static final String UV = POJO + "FaceUVsItem";
     private static final String FACE = "L" + POJO + "FaceItem;";
     private static final String DIRECTION = "net/minecraft/core/Direction";
+    private static final String INTERMEDIARY_DIRECTION = "net/minecraft/class_2350";
     private static final String POLICY = "dev/taczbcn/CubeFaces";
     private static final String VERTEX = "L" + MODEL + "BedrockVertex;";
-    private static final String QUAD_ARGS = "([" + VERTEX + "FFL" + DIRECTION + ";L" + UV + ";";
-    private static final String BOX_ARGS = "([" + VERTEX + "FFFFFFZL" + DIRECTION + ";)V";
     private static final String[] DIRECTIONS = {"EAST", "WEST", "DOWN", "UP", "NORTH", "SOUTH"};
+
+    private static String quadArgs(String directionType) {
+        return "([" + VERTEX + "FFL" + directionType + ";L" + UV + ";";
+    }
+
+    private static String boxArgs(String directionType) {
+        return "([" + VERTEX + "FFFFFFZL" + directionType + ";)V";
+    }
 
     @Override public void onLoad(String pkg) {}
     @Override public String getRefMapperConfig() { return null; }
@@ -57,6 +64,7 @@ public final class CubePlugin implements IMixinConfigPlugin {
         Store[] stores = new Store[6];
         AbstractInsnNode size = null;
         int seen = 0;
+        String directionType = null;
         for (AbstractInsnNode n : ctor.instructions) {
             if (!(n instanceof FieldInsnNode f) || !owner.equals(f.owner) || !"polygons".equals(f.name)
                     || !("[L" + POLYGON + ";").equals(f.desc)) continue;
@@ -77,14 +85,16 @@ public final class CubePlugin implements IMixinConfigPlugin {
             if (stores[slot] != null || !(n.getPrevious() instanceof VarInsnNode start)
                     || start.getOpcode() != ALOAD || start.var != 0) return false;
             Store store = matchStore(start, n.getNext(), owner, perFace);
-            if (store == null || !DIRECTIONS[slot].equals(store.direction.name)) return false;
+            if (store == null || directionSlot(store.direction) != slot
+                    || (directionType != null && !directionType.equals(store.direction.owner))) return false;
+            directionType = store.direction.owner;
             stores[slot] = store;
             seen++;
         }
-        if (seen != 6) return false;
+        if (seen != 6 || directionType == null) return false;
 
         int mask = ctor.maxLocals++;
-        ctor.instructions.insertBefore(size, computeMask(stores, perFace, mask));
+        ctor.instructions.insertBefore(size, computeMask(stores, perFace, mask, directionType));
         ctor.instructions.remove(size);
         for (int slot = 0; slot < 6; slot++) {
             Store store = stores[slot];
@@ -101,6 +111,29 @@ public final class CubePlugin implements IMixinConfigPlugin {
         }
         ctor.maxStack += 8;
         return true;
+    }
+
+    /** Return the constructor slot represented by a known Direction constant, or -1 otherwise. */
+    private static int directionSlot(FieldInsnNode field) {
+        if (DIRECTION.equals(field.owner) && ("L" + DIRECTION + ";").equals(field.desc)) {
+            for (int i = 0; i < DIRECTIONS.length; i++) {
+                if (DIRECTIONS[i].equals(field.name)) return i;
+            }
+            return -1;
+        }
+        if (INTERMEDIARY_DIRECTION.equals(field.owner)
+                && ("L" + INTERMEDIARY_DIRECTION + ";").equals(field.desc)) {
+            return switch (field.name) {
+                case "field_11034" -> 0; // EAST
+                case "field_11039" -> 1; // WEST
+                case "field_11033" -> 2; // DOWN
+                case "field_11036" -> 3; // UP
+                case "field_11043" -> 4; // NORTH
+                case "field_11035" -> 5; // SOUTH
+                default -> -1;
+            };
+        }
+        return -1;
     }
 
     private static boolean isBakeTransform(AbstractInsnNode n) {
@@ -122,18 +155,17 @@ public final class CubePlugin implements IMixinConfigPlugin {
         FieldInsnNode direction = null;
         for (AbstractInsnNode n = index.getNext(); n != null; n = n.getNext()) {
             if (n instanceof FieldInsnNode field) {
-                if (direction != null || field.getOpcode() != GETSTATIC || !DIRECTION.equals(field.owner)
-                        || !("L" + DIRECTION + ";").equals(field.desc)) return null;
+                if (direction != null || field.getOpcode() != GETSTATIC || directionSlot(field) < 0) return null;
                 direction = field;
             } else if (n instanceof MethodInsnNode call) {
                 if (direction == null || n.getNext() == null || n.getNext().getOpcode() != AASTORE) return null;
                 if (perFace) {
                     if (call.getOpcode() != INVOKEVIRTUAL || !owner.equals(call.owner)
                             || !"getTexturedQuad".equals(call.name)
-                            || !(call.desc.equals(QUAD_ARGS + ")L" + POLYGON + ";")
-                            || call.desc.equals(QUAD_ARGS + VERTEX + ")L" + POLYGON + ";"))) return null;
+                            || !(call.desc.equals(quadArgs(direction.owner) + ")L" + POLYGON + ";")
+                            || call.desc.equals(quadArgs(direction.owner) + VERTEX + ")L" + POLYGON + ";"))) return null;
                 } else if (call.getOpcode() != INVOKESPECIAL || !POLYGON.equals(call.owner)
-                        || !"<init>".equals(call.name) || !BOX_ARGS.equals(call.desc)) return null;
+                        || !"<init>".equals(call.name) || !boxArgs(direction.owner).equals(call.desc)) return null;
                 return new Store(start, index, direction, n.getNext());
             } else if (n.getOpcode() != ALOAD && n.getOpcode() != ILOAD && n.getOpcode() != FLOAD
                     && n.getOpcode() != DUP && n.getOpcode() != NEW && n.getOpcode() != ANEWARRAY
@@ -144,7 +176,7 @@ public final class CubePlugin implements IMixinConfigPlugin {
         return null;
     }
 
-    private static InsnList computeMask(Store[] stores, boolean perFace, int mask) {
+    private static InsnList computeMask(Store[] stores, boolean perFace, int mask, String directionType) {
         InsnList code = new InsnList();
         LabelNode ready = new LabelNode();
         code.add(new IntInsnNode(BIPUSH, 63));
@@ -157,7 +189,7 @@ public final class CubePlugin implements IMixinConfigPlugin {
                 LabelNode present = new LabelNode();
                 code.add(new VarInsnNode(ALOAD, 10));
                 code.add(stores[i].direction.clone(null));
-                code.add(new MethodInsnNode(INVOKEVIRTUAL, UV, "getFace", "(L" + DIRECTION + ";)" + FACE, false));
+                code.add(new MethodInsnNode(INVOKEVIRTUAL, UV, "getFace", "(L" + directionType + ";)" + FACE, false));
                 code.add(new FieldInsnNode(GETSTATIC, POJO + "FaceItem", "EMPTY", FACE));
                 code.add(new JumpInsnNode(IF_ACMPNE, present));
                 code.add(new IincInsnNode(mask, -(1 << i)));

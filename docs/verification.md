@@ -1,8 +1,67 @@
 # TaCZ BCn 验证记录
 
+## 1.0.1 兼容性检查
+
+本轮使用隔离客户端和测试模组。贴图和模型测试在主菜单调用游戏和模组的实际接口，另外用本地世界的副本检查第一人称表现。资源重载通过 `reloadResourcePacks()` 触发。下文的 2 秒回收时间和 16 MiB 预算只用于加快测试。默认仍为 300 秒、512 MiB。
+
+### LR Tactical 0.4.4
+
+核对 [Forge 发行包](https://modrinth.com/mod/lr-tactical/version/6R4xXztr) 和 [NeoForge 发行包](https://modrinth.com/mod/lr-tactical/version/8PKufdk5)，两者的 21 张模型底图逐张哈希相同。BCn 在检测到 `lrtactical` 后读取近战、投掷、消耗品的展示文件，以及固定的闪光盾和工作台展示 ID。底图来自展示文件里的 `texture`，关联的几何来自 `model`。物品栏的 `slot_texture` 单独处理。
+
+| 样本 | 尺寸 | Forge 47.4.32 | NeoForge 21.1.233 |
+| --- | --- | --- | --- |
+| 爪刀 | 512 × 512 | 回收后恢复 | 回收后恢复 |
+| 闪光盾 | 256 × 256 | 回收后恢复 | 回收后恢复 |
+| AI-2、工作台 | 各 128 × 128 | 回收后恢复 | 回收后恢复 |
+| 闪光弹 | 128 × 128 | 回收后恢复 | 进世界手持、切换后回收 |
+| M67 底图、爪刀物品栏图标 | 64 × 64、256 × 256 | 保持驻留 | 保持驻留 |
+
+两套客户端都装有 TaCZ 1.2.0-hotfix2 和 Accelerated Rendering 1.0.18-alpha。表中回收后恢复的底图均保留 RGBA8，读回数据与原图逐字节一致。默认包中 14 张图满足流送尺寸门槛，7 张小图由原版管理。
+
+Forge 同时加载 Gunsmith Lib 7.4.0 和 Mesh Loader 0.3.0。开启和关闭异步上传各测两轮，轮次之间重载资源。额外构造的 1024 × 1024 装备底图在加入 LR 适配前保持 RGBA8（4 MiB），适配后使用 BC7（1 MiB）。此样本用来验证自定义高清装备，不计入默认包。
+
+NeoForge 21.1.233 搭配 Iris 1.8.12、Sodium 0.6.13、Complementary Unbound r5.8.1，爪刀、闪光盾、AI-2 和工作台的底图闲置后共释放 1,441,792 字节。另在安装 Mesh Loader 0.3.0 的本地世界中实际切换爪刀、闪光弹和 AI-2，检查了地面掉落的爪刀。未测试多人联机和第三方 Fabric 版 LR Tactical。
+
+### Forge 1.20.1 和 Gunsmith Lib
+
+Forge 47.4.32 开启 TaCZ 懒加载，安装 Accelerated Rendering 1.0.18-alpha。探针读取默认包的 AK-47 和 Glock 17 索引，通过 TaCZ 的 `ClientGunIndex.getInstance` 创建两条客户端记录，再用 Gunsmith Lib 的公开接口临时指定前者为主枪、后者为变体。这样可以用两把外观不同的枪检查它们是否真的共享了同一个模型和动画状态机。
+
+| BCn | TaCZ | Gunsmith Lib | Mesh Loader | 结果 |
+| --- | --- | --- | --- | --- |
+| 1.0.0 | 1.2.0-hotfix2 | 7.4.0 | 0.3.0 | 初次共享正常，回收后丢失主枪引用 |
+| 1.0.1 | 1.2.0-hotfix2 | 7.4.0 | 0.3.0 | 两轮都通过 |
+| 1.0.1 | 1.1.8-hotfix2 | 6.4.5 | 0.1.8 | 两轮都通过 |
+
+每轮先检查模型和动画，再等待主枪、变体的展示实例都被替换。探针确认变体指向新的主枪，重新预热后再次检查两个对象是否共享。两轮之间重载资源，再注入同一组索引和变体关系。回收过程中只由 BCn 触发 Gunsmith Lib 的重新绑定。测试没有连接服务器，也没有覆盖第三方枪包的变体选择界面。
+
+### Fabric 和 TaCZ: Refabricated
+
+使用 [Sh1roCu 的 Refabricated](https://github.com/Sh1roCu/TACZ-Refabricated) 1.0.2 发行包和 Fabric Loader 0.19.3。
+
+| Minecraft | Java | Refabricated | Fabric API | Forge Config API Port |
+| --- | --- | --- | --- | --- |
+| 1.20.1 | 17 | [1.0.2-forge1.2.0-hotfix2](https://modrinth.com/mod/tacz-refabricated/version/LlLnMHGP) | 0.92.13 | 8.0.3 |
+| 1.21.1 | 21 | [1.0.2-neo1.2.0-hotfix2](https://modrinth.com/mod/tacz-refabricated/version/ifLMGCZo) | 0.116.19 | 21.1.6 |
+
+两个版本都识别出 70 个默认枪械外观，成功取得一个 `BedrockGunModel`，从方块图集自动收集范围排除了 9 张独立贴图。额外的测试枪包提供一张 1024 × 1024 渐变底图，两端的 OpenGL 内部格式均为 BC7（`0x8E8C`），占 1,048,576 字节。闲置后检查到原 GL 纹理已删除，再次访问同一 Java 纹理对象能恢复 BC7。将闲置时间改为 8 秒再重载资源，新值和贴图都生效。
+
+另用 ASM 读取两份发行包，检查 ZIP 枪包、枪械展示、模型构造和瞄具方法签名，并在两种方块模型的实际构造函数中验证无效面优化。Fabric 1.21.1 还在同一海边存档副本里分别关闭光影和开启 Iris 1.8.8、Sodium 0.6.13、Complementary Unbound r5.8.1 录制了六把默认枪的第一人称检视。此处检查持枪画面，材质逐字节验证见下文的 NeoForge 测试。未测试 Fabric 1.20.1 光影、Fabric 快速渲染或多人游戏。
+
+### NeoForge 1.21.1 和 Iris
+
+NeoForge 21.1.219 和 21.1.233 分别搭配 TaCZ 1.2.0-hotfix2、Accelerated Rendering 1.0.18-alpha、Iris 1.8.12、Sodium 0.6.13 和 Complementary Unbound r5.8.1，启用 labPBR。探针启动 Iris 主世界渲染管线，模拟绘制时的贴图绑定，核对管线选中的法线与高光纹理 ID，并从 GPU 读回所有 RGBA 字节。
+
+两组 1024 × 1024 合成材质各占 9 MiB，包含 1 MiB 的 BC7 底图和各 4 MiB 的 RGBA8 法线、高光。预算临时设为 16 MiB。切到第二组时，第一组释放 9,437,184 字节。旧底图已从 Iris 跟踪器移除，材质引用回到默认值，原先的三张 GL 贴图都已删除。切回第一组和重载资源后，法线与高光的读回数据均与源图逐字节一致。此项只检查材质管线，未对世界内持枪画面做截图对比。
+
+在 NeoForge 21.1.233 的一次冷启动中，Iris 在主菜单报告渲染目标宽度为零，光影未生效。完全退出后，用默认窗口配置和关闭提前创建窗口的配置分别复测，两组都通过了上述检查。未装 LR Tactical 的对照组也通过。尚不能确定首次失败的原因。
+
+### 构建与单元测试
+
+四个发行包均使用 Gradle Wrapper 构建。Forge 和 NeoForge 各通过 86 项测试，Fabric 使用 Loom 1.10.5，两个 Minecraft 版本各通过 89 项测试，均包含对应的 Refabricated 发行包字节码检查。四组均无失败或跳过。
+
 ## 1.0.0 同一把枪换用不同分辨率的贴图
 
-使用 1.0.0 正式构建，Minecraft 1.21.1、NeoForge 21.1.219、TaCZ 1.2.0-hotfix2、Accelerated Rendering 1.0.18-alpha、Mesh Loader 0.3.0、RTX 4070 Laptop。关闭光影，使用 1280 × 720 的固定正交视角，只绘制一把 Halo VK78。快速渲染的 CULLED 路径已启用。
+使用 1.0.0 正式构建，Minecraft 1.21.1、NeoForge 21.1.219 和 21.1.233 分别搭配 TaCZ 1.2.0-hotfix2、Accelerated Rendering 1.0.18-alpha、Mesh Loader 0.3.0、RTX 4070 Laptop。关闭光影，使用 1280 × 720 的固定正交视角，只绘制一把 Halo VK78。快速渲染的 CULLED 路径已启用。
 
 | BC7 底图 | 第一次启动 | 第二次启动 | 第三次启动 | 合并中位数 | 单级数据量 |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -66,11 +66,18 @@ public final class ModelResidency {
         final Field[] failed = {field(type, "modelLoadFailed"), field(type, "lodLoadFailed"),
                 field(type, "animationLoadFailed")};
         final Map<ResourceLocation, Object> index;
+        final Method refreshVariants;
         final Field[] external;
         final Field future;
 
         @SuppressWarnings("unchecked")
         Bridge() throws ReflectiveOperationException {
+            // GunsmithLib stores references to the master display on the variant instances.
+            // Resolve its public rebind hook BEFORE allowing any identity changes.
+            refreshVariants = Platform.isLoaded("gunsmithlib")
+                    ? Class.forName("mod.chloeprime.gunsmithlib.client.GunsmithLibClient")
+                            .getMethod("applyDisplayRedirectionData")
+                    : null;
             index = (Map<ResourceLocation, Object>) Class.forName(CLIENT + "ClientIndexManager")
                     .getField("GUN_DISPLAY").get(null);
             try {
@@ -117,6 +124,11 @@ public final class ModelResidency {
         @Override
         public Object cold(ResourceLocation id, Object display) throws ReflectiveOperationException {
             return create.invoke(null, id, source.get(display));
+        }
+
+        @Override
+        public void afterReplacementBatch() throws ReflectiveOperationException {
+            if (refreshVariants != null) refreshVariants.invoke(null);
         }
     }
 }

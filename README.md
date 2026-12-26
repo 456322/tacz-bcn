@@ -1,10 +1,17 @@
 # TaCZ BCn
 
-[下载 1.0.0](https://github.com/456322/tacz-bcn/releases/tag/v1.0.0) · 1.21.1 NeoForge / 1.20.1 Forge · 仅客户端
+[下载 1.0.1](https://github.com/456322/tacz-bcn/releases/tag/v1.0.1) · Fabric / Forge / NeoForge · 仅客户端
 
 装上大枪包后，还没拿出枪，显存就多占了 1 GiB。我们在 Halo 枪包里找到了一个原因。TaCZ 单独加载工作台等方块的贴图，Minecraft 又把它们拼进了方块图集。光是这张图集，连同缩小后的各级贴图就有 1,364 MiB。
 
 TaCZ BCn 让这些独立贴图不再重复进入图集。在同一套客户端上，方块图集缩到了 5.33 MiB。拿枪时用到的贴图也有独立的显存预算。换过一圈枪之后，用不到的贴图会陆续释放。枪包里的 PNG 和模型文件保持原样。
+
+## 1.0.1 兼容性更新
+
+- **Fabric 1.20.1 和 1.21.1** 都能搭配 [TaCZ: Refabricated](https://github.com/Sh1roCu/TACZ-Refabricated) 使用。两个版本都支持贴图流送、压缩、模型回收和精简无效面。
+- **LR Tactical 0.4.4** 的近战武器、投掷物、消耗品、闪光盾和工作台也能按需回收贴图。Forge 和 NeoForge 均已实测。
+- **Forge 1.20.1** 修复了 Gunsmith Lib 变体在模型回收后丢失主枪引用的问题。切回变体时，它还能和主枪共享模型及动画。
+- **NeoForge 1.21.1** 在 Iris 1.8.12 和 Complementary Unbound 下复测了法线、高光与底图的绑定、回收和恢复。[查看测试记录](docs/verification.md)
 
 ## 1.0.0
 
@@ -37,12 +44,28 @@ TaCZ BCn 让这些独立贴图不再重复进入图集。在同一套客户端�
 
 ## 安装
 
-按客户端版本选一个文件，和对应的 TaCZ 一起放进 `mods`。升级时移出旧版，再重启游戏。服务器无需安装。
+按客户端版本和加载器选一个文件，和对应的 TaCZ 一起放进 `mods`。升级时移出旧版，再重启游戏。服务器无需安装。
 
-| Minecraft | 加载器 | 下载 | 实测 TaCZ |
+| Minecraft | 加载器 | 1.0.1 文件 | 实测 TaCZ |
 | --- | --- | --- | --- |
-| 1.21.1 | NeoForge 21.1.x | [NeoForge 版](https://github.com/456322/tacz-bcn/releases/download/v1.0.0/tacz-bcn-neoforge-1.21.1-1.0.0.jar) | [1.2.0-hotfix2](https://modrinth.com/mod/timeless-and-classics-zero/version/ynVt8gti) |
-| 1.20.1 | Forge 47.x | [Forge 版](https://github.com/456322/tacz-bcn/releases/download/v1.0.0/tacz-bcn-forge-1.20.1-1.0.0.jar) | 1.1.8-hotfix2、1.2.0-hotfix2 |
+| 1.21.1 | NeoForge 21.1.x | [tacz-bcn-neoforge-1.21.1-1.0.1.jar](https://github.com/456322/tacz-bcn/releases/download/v1.0.1/tacz-bcn-neoforge-1.21.1-1.0.1.jar) | [1.2.0-hotfix2](https://modrinth.com/mod/timeless-and-classics-zero/version/ynVt8gti) |
+| 1.20.1 | Forge 47.x | [tacz-bcn-forge-1.20.1-1.0.1.jar](https://github.com/456322/tacz-bcn/releases/download/v1.0.1/tacz-bcn-forge-1.20.1-1.0.1.jar) | 1.1.8-hotfix2、1.2.0-hotfix2 |
+| 1.21.1 | Fabric Loader ≥ 0.19.2 | [tacz-bcn-fabric-1.21.1-1.0.1.jar](https://github.com/456322/tacz-bcn/releases/download/v1.0.1/tacz-bcn-fabric-1.21.1-1.0.1.jar) | [Refabricated 1.0.2](https://modrinth.com/mod/tacz-refabricated/version/ifLMGCZo) |
+| 1.20.1 | Fabric Loader ≥ 0.17.2 | [tacz-bcn-fabric-1.20.1-1.0.1.jar](https://github.com/456322/tacz-bcn/releases/download/v1.0.1/tacz-bcn-fabric-1.20.1-1.0.1.jar) | [Refabricated 1.0.2](https://modrinth.com/mod/tacz-refabricated/version/LlLnMHGP) |
+
+Fabric 需要对应 Minecraft 版本的 [Fabric API](https://modrinth.com/mod/fabric-api)、[Forge Config API Port](https://modrinth.com/mod/forge-config-api-port) 和上表中的 Refabricated。只装一份 TaCZ。Fabric 版暂未启用快速渲染的透明度位图优化。Fabric 1.21.1 另用 Iris 1.8.8 和 Sodium 0.6.13 进世界检视了六把枪。
+
+### LR Tactical 战术装备
+
+[LR Tactical](https://github.com/LesRaisins-Studios/LesRaisins-Tactical-Equipements) 0.4.4 的 21 张模型底图最大为 512 × 512，默认全部保留原色。14 张参与流送和闲置回收，另外 7 张 64 × 64 小图由原版管理。物品栏图标不计入装备贴图预算。
+
+[Forge 1.20.1 版](https://modrinth.com/mod/lr-tactical/version/6R4xXztr) 和 [NeoForge 1.21.1 版](https://modrinth.com/mod/lr-tactical/version/8PKufdk5) 均搭配 TaCZ 1.2.0-hotfix2 实测。**LR Tactical 0.4.4 要求 NeoForge 21.1.233 或更新版本**。使用旧版 NeoForge 的玩家如果只装 BCn，可以继续使用原来的加载器。
+
+枪包作者可以在 `display/melee`、`display/throwable` 或 `display/consumable` 的展示文件里指定 `model` 和 `texture`。贴图可跨命名空间，使用高清底图时沿用枪械的压缩门槛及像素风保护。无须安装 Mesh Loader。
+
+### Gunsmith Lib 变体
+
+Gunsmith Lib 可选。Forge 1.20.1 上，TaCZ 1.1.8-hotfix2 搭配 [Gunsmith Lib 6.4.5](https://www.curseforge.com/minecraft/mc-mods/gunsmith-lib/files/9100234)，TaCZ 1.2.0-hotfix2 搭配 [Gunsmith Lib 7.4.0](https://www.curseforge.com/minecraft/mc-mods/gunsmith-lib/files/10586264)。装好后自动生效。模型回收仍需开启 TaCZ 的懒加载。如果其他版本缺少变体重绑接口，BCn 会停用闲置模型回收，贴图流送继续运行。
 
 ### TaCZ Charms 挂件
 
@@ -71,7 +94,7 @@ NeoForge 21.1.219 实测搭配 [Accelerated Rendering 1.0.18-alpha](https://www.
 - **最长边达到 1024 像素**时，先看模型的每个面在实际贴图上占多少像素。超过 80% 的面各自占用不到 96 个像素，就保留整张底图。Glock 17 的底图虽然有 1024 × 1024 像素，1,569 个面里有 1,458 个小面，占 92.9%。这张图会保留原色。
 - 其余符合条件的模型底图和枪械 HUD 优先用 BC7。驱动不支持或压缩结果不满足快速渲染的透明度要求时，依图片类型回退到 BC1、BC3 或原图。法线、高光和自发光贴图不做有损压缩。
 
-无论是否压缩，受管贴图都按需加载。默认预算为 **512 MiB**，可用 `textureBudgetMiB` 调整。预算包括独立模型贴图、挂件、枪械 HUD，以及能识别的 Iris 或 Oculus 配套材质。超出预算时先释放最近没用过的贴图。即使没超预算，闲置 **5 分钟**也会释放。正在绘制的贴图可以暂时超过预算。方块图集、瞄具缓冲、光影场景和其他模组的显存另计。
+无论是否压缩，受管贴图都按需加载。默认预算为 **512 MiB**，可用 `textureBudgetMiB` 调整。预算包括独立模型贴图、战术装备、挂件、枪械 HUD，以及能识别的 Iris 或 Oculus 配套材质。超出预算时先释放最近没用过的贴图。即使没超预算，闲置 **5 分钟**也会释放。正在绘制的贴图可以暂时超过预算。方块图集、瞄具缓冲、光影场景和其他模组的显存另计。
 
 ## 一张贴图能省多少
 
@@ -97,7 +120,7 @@ NeoForge 21.1.219 实测搭配 [Accelerated Rendering 1.0.18-alpha](https://www.
 
 ## 调整设置
 
-配置文件在 `config/taczbcn-client.toml`。改完按 F3+T 重载资源。更改图集选项后建议重启客户端。
+Forge 和 NeoForge 的配置文件是 `config/taczbcn-client.toml`，Fabric 使用 `config/taczbcn-client.properties`。三种加载器的选项名称与默认值相同。改完按 F3+T 重载资源。更改图集选项后建议重启客户端。
 
 | 设置 | 默认值 | 作用 |
 | --- | ---: | --- |
@@ -135,6 +158,10 @@ BC7、BC3、BC1 都有损。后台压缩的结果可以缓存在系统内存中�
 | --- | --- | --- | --- |
 | 1.21.1 NeoForge | 21 | `.\gradlew.bat -p neoforge build` | `neoforge/build/libs/` |
 | 1.20.1 Forge | 17 | `.\gradlew.bat build` | `build/libs/` |
+| 1.21.1 Fabric | 21 | `.\gradlew.bat -p fabric "-PminecraftVersion=1.21.1" build` | `fabric/build/1.21.1/libs/` |
+| 1.20.1 Fabric | 17 | `.\gradlew.bat -p fabric "-PminecraftVersion=1.20.1" build` | `fabric/build/1.20.1/libs/` |
+
+Fabric 使用 Loom 和 Mojang 官方映射。构建时可附加 `"-PrefabricatedJar=D:/path/to/tacz-refabricated.jar"`，让测试直接检查对应版本的 Refabricated 发行包。它会检查关键方法签名和两种方块模型的构造函数，第三方 JAR 不会被打进成品。
 
 可选的 GPU 检查需要图形桌面和本地 TaCZ 默认枪包。把参数改为你的实际路径。
 

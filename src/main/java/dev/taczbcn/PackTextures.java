@@ -27,6 +27,6 @@ final class PackTextures {
     }
 
     static void reload(ResourceManager resources) {
-        MeshTextureIndex.reload(resources, Platform.isLoaded("taczmeshloader"));
+        MeshTextureIndex.reload(resources, Platform.isLoaded("taczmeshloader"), Platform.isLoaded("lrtactical"));
     }
 }

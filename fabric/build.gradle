@@ -1,0 +1,64 @@
+plugins {
+    id 'fabric-loom' version '1.10.5'
+}
+
+group = 'dev.taczbcn'
+version = '1.0.1'
+def mc = providers.gradleProperty('minecraftVersion').getOrElse('1.20.1')
+if (!(mc in ['1.20.1', '1.21.1'])) throw new GradleException("Unsupported Minecraft version: $mc")
+def modern = mc == '1.21.1'
+def jdk = modern ? 21 : 17
+def loaderVersion = modern ? '0.19.2' : '0.17.2'
+def resourceLoader = modern ? '1.3.2+c57a902519' : '0.11.13+1252e76c77'
+def atlas = modern ? 'SpriteSourceListMixin' : 'SpriteResourceLoaderMixin'
+base.archivesName = "tacz-bcn-fabric-${mc}"
+layout.buildDirectory.set(file("build/${mc}"))
+java.toolchain.languageVersion = JavaLanguageVersion.of(jdk)
+loom {
+    mixin { useLegacyMixinAp = false }
+}
+
+sourceSets {
+    main.java {
+        srcDir '../src/main/java'
+        srcDir modern ? 'src/mc121/java' : 'src/mc120/java'
+        srcDir modern ? '../neoforge/src/main/java/dev/taczbcn/mixin' : '../src/forge/java/dev/taczbcn/mixin'
+        exclude '**/Accelerated*Mixin.java', '**/MaskImageMixin.java'
+    }
+    test.java {
+        srcDir '../src/test/java'
+        srcDir modern ? '../neoforge/src/test/java' : '../src/forgeTest/java'
+    }
+}
+
+repositories { mavenCentral() }
+dependencies {
+    minecraft "com.mojang:minecraft:${mc}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${loaderVersion}"
+    modImplementation "net.fabricmc.fabric-api:fabric-resource-loader-v0:${resourceLoader}"
+    testImplementation 'junit:junit:4.13.2'
+}
+
+// Check a production Refabricated jar without loading its classes or redistributing it.
+def refabricated = providers.gradleProperty('refabricatedJar')
+test {
+    if (refabricated.isPresent()) {
+        def target = file(refabricated.get())
+        inputs.file(target)
+        systemProperty 'refabricatedJar', target.absolutePath
+    }
+}
+
+processResources {
+    def metadata = [version: project.version, minecraft: mc, javaVersion: jdk,
+                    loader: loaderVersion, atlasMixin: atlas]
+    inputs.properties(metadata)
+    filesMatching(['fabric.mod.json', 'taczbcn.mixins.json']) { expand(metadata) }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+jar { from('../LICENSE') { into 'META-INF' } }

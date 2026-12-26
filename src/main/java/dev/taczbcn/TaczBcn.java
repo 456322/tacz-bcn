@@ -4,7 +4,7 @@ import java.util.function.Supplier;
 
 import static dev.taczbcn.Platform.BUILDER;
 
-/** Shared options and defaults for both client loaders. */
+/** Shared options and defaults for all client loaders. */
 public final class TaczBcn {
     private TaczBcn() {}
 

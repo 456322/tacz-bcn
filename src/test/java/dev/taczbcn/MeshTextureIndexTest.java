@@ -34,7 +34,7 @@ public class MeshTextureIndexTest {
         var root = temporary.newFolder().toPath();
         try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
                 List.of(TestResources.pack("test", root)))) {
-            MeshTextureIndex.reload(resources, false);
+            MeshTextureIndex.reload(resources, false, false);
             AtomicInteger sourceChecks = new AtomicInteger();
             assertTrue(MeshTextureIndex.isGunPackCached(texture, () -> {
                 sourceChecks.incrementAndGet();
@@ -46,7 +46,7 @@ public class MeshTextureIndexTest {
             }));
             assertEquals(1, sourceChecks.get());
 
-            MeshTextureIndex.reload(resources, false);
+            MeshTextureIndex.reload(resources, false, false);
             assertFalse(MeshTextureIndex.isGunPackCached(texture, () -> {
                 sourceChecks.incrementAndGet();
                 return "other_mod";
@@ -112,7 +112,7 @@ public class MeshTextureIndexTest {
 
         try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
                 List.of(TestResources.pack("tacz_resources", lower), TestResources.pack("tacz_resources", higher)))) {
-            MeshTextureIndex.reload(resources, true);
+            MeshTextureIndex.reload(resources, true, false);
             assertFalse(PackTextures.isCandidate(id("pack:textures/skin/lower.png")));
             assertTrue(PackTextures.isCandidate(id("pack:textures/skin/higher.png")));
             for (int i = 0; i < 128; i++) {
@@ -173,7 +173,7 @@ public class MeshTextureIndexTest {
         Set<ResourceLocation> indexed = new HashSet<>();
         Set<ResourceLocation> charms = new HashSet<>();
         var models = new java.util.HashMap<ResourceLocation, Set<ResourceLocation>>();
-        MeshTextureIndex.collectCharm(new StringReader("""
+        MeshTextureIndex.collectAddon(new StringReader("""
                 {"model":"custom_pack:charm/fox", "texture":"custom_pack:skins/fox"}
                 """), indexed, models, charms);
 
@@ -194,7 +194,7 @@ public class MeshTextureIndexTest {
         var models = new java.util.HashMap<ResourceLocation, Set<ResourceLocation>>();
         for (String texture : new String[]{"custom_pack:skins/fox_n", "custom_pack:skins/fox_s",
                 "custom_pack:skins/fox_e", "custom_pack:gui/fox", "minecraft:entity/pig/pig"}) {
-            MeshTextureIndex.collectCharm(new StringReader("""
+            MeshTextureIndex.collectAddon(new StringReader("""
                     {"model":"custom_pack:charm/fox", "texture":"%s"}
                     """.formatted(texture)), indexed, models, charms);
         }
@@ -228,7 +228,7 @@ public class MeshTextureIndexTest {
                 """);
         try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
                 List.of(TestResources.pack("file/charms", root)))) {
-            MeshTextureIndex.reload(resources, false);
+            MeshTextureIndex.reload(resources, false, false);
             assertTrue(PackTextures.isCandidate(texture));
             assertTrue(MeshTextureIndex.pixelArt(texture, 1024, 1024, 80, 96));
             assertFalse(MeshTextureIndex.pixelArt(texture, 8192, 8192, 80, 96));
@@ -240,11 +240,56 @@ public class MeshTextureIndexTest {
             assertFalse(PackTextures.isGunPack(id("custom_pack:textures/skins/other.png"), () -> "file/override"));
 
             Files.delete(json);
-            MeshTextureIndex.reload(resources, false);
+            MeshTextureIndex.reload(resources, false, false);
             assertFalse(PackTextures.isCandidate(texture));
             assertFalse(MeshTextureIndex.pixelArt(texture, 1024, 1024, 80, 96));
             for (var file : List.of(texture, normal, specular)) {
                 assertFalse(PackTextures.isGunPack(file, () -> "file/override"));
+            }
+        }
+    }
+
+    @Test
+    public void limitsTacticalTexturesToDeclaredEquipmentWhileTheAddonIsLoaded() throws Exception {
+        var root = temporary.newFolder().toPath();
+        for (var path : List.of("pack/display/melee/nested/knife", "pack/display/throwable/c4",
+                "pack/display/consumable/kit", "lrtactical/display/shield/flash_shield",
+                "lrtactical/display/blocks/smith_table", "pack/display/shield/other",
+                "pack/display/blocks/other", "minecraft/display/melee/pig")) {
+            var file = root.resolve("assets/" + path + ".json");
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, """
+                    {"model":"pack:tools/shared","texture":"skin:tools/%s","slot_texture":"skin:icons/item"}
+                    """.formatted(file.getFileName().toString().replace(".json", "")));
+        }
+        var model = root.resolve("assets/pack/geo_models/tools/shared.json");
+        Files.createDirectories(model.getParent());
+        Files.writeString(model, """
+                {"minecraft:geometry":[{"description":{"texture_width":1024,"texture_height":1024},
+                  "bones":[{"cubes":[{"size":[2,2,2],"uv":[0,0]}]}]}]}
+                """);
+        try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
+                List.of(TestResources.pack("mod_resources", root)))) {
+            for (boolean mesh : new boolean[]{false, true}) {
+                MeshTextureIndex.reload(resources, mesh, true);
+                for (String name : List.of("knife", "c4", "kit", "flash_shield", "smith_table")) {
+                    var base = id("skin:textures/tools/" + name + ".png");
+                    assertTrue(PackTextures.isCandidate(base));
+                    assertTrue(MeshTextureIndex.pixelArt(base, 1024, 1024, 80, 96));
+                    for (String suffix : List.of("", "_n", "_s")) {
+                        var file = id("skin:textures/tools/" + name + suffix + ".png");
+                        assertTrue(PackTextures.isGunPack(file, () -> "file/override"));
+                        assertEquals(suffix.isEmpty(), PackTextures.isCandidate(file));
+                    }
+                }
+                assertFalse(PackTextures.isCandidate(id("skin:textures/tools/other.png")));
+                assertFalse(PackTextures.isCandidate(id("skin:textures/tools/pig.png")));
+                assertFalse(PackTextures.isCandidate(id("skin:textures/icons/item.png")));
+                MeshTextureIndex.reload(resources, mesh, false);
+                var knife = id("skin:textures/tools/knife.png");
+                assertFalse(PackTextures.isCandidate(knife));
+                assertFalse(PackTextures.isGunPack(knife, () -> "mod_resources"));
+                assertFalse(MeshTextureIndex.pixelArt(knife, 1024, 1024, 80, 96));
             }
         }
     }

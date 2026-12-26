@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "taczbcn",
+  "version": "${version}",
+  "name": "TaCZ BCn",
+  "description": "Streams and compresses TaCZ: Refabricated textures within a configurable GPU memory budget.",
+  "authors": ["456322"],
+  "license": "MIT",
+  "contact": { "sources": "https://github.com/456322/tacz-bcn" },
+  "environment": "client",
+  "entrypoints": { "client": ["dev.taczbcn.FabricClient"] },
+  "mixins": ["taczbcn.mixins.json"],
+  "depends": {
+    "minecraft": "${minecraft}",
+    "java": ">=${javaVersion}",
+    "fabricloader": ">=${loader}",
+    "fabric-api": "*",
+    "forgeconfigapiport": "*",
+    "tacz": ">=1.0.2-0"
+  }
+}
